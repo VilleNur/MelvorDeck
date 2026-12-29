@@ -16,8 +16,8 @@ MOD_README = """MelvorDeck {version}: the game mod
 https://github.com/VilleNur/MelvorDeck
 
 Sends Melvor Idle 2's timers to a Stream Deck. It only reads the game and never
-changes items, money or saves. On its own it shows nothing: it needs the MelvorDeck
-plugin in OpenDeck, on Linux.
+changes items, money or saves. To see the timers you need the MelvorDeck plugin in
+OpenDeck, on Linux.
 
 Needs
   Melvor Idle 2, the native Linux version (tested with 0.11.9)
