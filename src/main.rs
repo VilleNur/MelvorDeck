@@ -704,9 +704,25 @@ struct OverviewRow {
 }
 
 enum Scene {
-    Single { header: String, value: String, detail: String, color: String, glyph: Glyph, overlay: Option<AlertOverlay> },
-    Overview { rows: Vec<OverviewRow>, max_rows: usize, overlay: Option<AlertOverlay> },
-    Banner { notice: Notice, extra: usize, bright: bool },
+    Single {
+        header: String,
+        value: String,
+        detail: String,
+        detail_color: &'static str,
+        color: String,
+        glyph: Glyph,
+        overlay: Option<AlertOverlay>,
+    },
+    Overview {
+        rows: Vec<OverviewRow>,
+        max_rows: usize,
+        overlay: Option<AlertOverlay>,
+    },
+    Banner {
+        notice: Notice,
+        extra: usize,
+        bright: bool,
+    },
 }
 
 /// The local time of day, from seconds since 1970.
@@ -893,7 +909,7 @@ fn alert_bg_and_chrome_strip(overlay: Option<&AlertOverlay>) -> (String, String)
 
 fn render_key(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay } => {
+        Scene::Single { header, value, detail, detail_color, color, glyph, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
             let vlen = value.chars().count();
             let (header_y, value_y, div_y, detail_y, vfs, hfs, dfs) = {
@@ -926,7 +942,7 @@ fn render_key(scene: &Scene) -> String {
     <text x="72" y="{header_y}" font-size="{hfs}" fill="{color}">{header}</text>
     <text x="72" y="{value_y}" dy="0.35em" font-family="Noto Sans Mono, DejaVu Sans Mono, monospace" font-size="{vfs}" fill="#ffffff">{value}</text>
     <path d="M22 {div_y}H122" stroke="{color}" stroke-width="2" opacity=".45"/>
-    <text x="72" y="{detail_y}" font-size="{dfs}" fill="#e8f0fa">{detail}</text>
+    <text x="72" y="{detail_y}" font-size="{dfs}" fill="{detail_color}">{detail}</text>
     </g>{chrome}</svg>"##
             )
         }
@@ -1094,7 +1110,7 @@ fn render_key(scene: &Scene) -> String {
 
 fn render_strip(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay } => {
+        Scene::Single { header, value, detail, detail_color, color, glyph, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
             let vfs = match value.chars().count() {
                 0..=5 => 38,
@@ -1116,7 +1132,7 @@ fn render_strip(scene: &Scene) -> String {
     <g font-family="Noto Sans, DejaVu Sans, sans-serif" font-weight="bold">
     {header_svg}
     <text x="100" y="51" dy="0.35em" text-anchor="middle" font-family="Noto Sans Mono, DejaVu Sans Mono, monospace" font-size="{vfs}" fill="#ffffff">{value}</text>
-    <text x="100" y="79" dy="0.32em" text-anchor="middle" font-size="14" fill="#e8f0fa">{detail}</text>
+    <text x="100" y="79" dy="0.32em" text-anchor="middle" font-size="14" fill="{detail_color}">{detail}</text>
     </g>{chrome}</svg>"##
             )
         }
@@ -1778,6 +1794,7 @@ fn build_scene(
         header: header.into(),
         value: value.into(),
         detail: detail.into(),
+        detail_color: "#e8f0fa",
         color: color.into(),
         glyph,
         overlay,
@@ -1806,11 +1823,15 @@ fn build_scene(
 
     let max_rows = cfg.overview_rows.resolve(encoder);
     let mut rows = overview_rows(data, track, now, cfg, max_rows);
-    if cfg.later {
-        let shown = std::mem::take(&mut rows);
+    // What comes after these, however far away.
+    let after = |shown: &[OverviewRow]| {
         let all = Config { overview_max_sec: f64::INFINITY, ..cfg.clone() };
-        rows = overview_rows(data, track, now, &all, usize::MAX);
+        let mut rows = overview_rows(data, track, now, &all, usize::MAX);
         rows.retain(|r| !shown.iter().any(|s| s.pin_order == r.pin_order && s.label == r.label));
+        rows
+    };
+    if cfg.later {
+        rows = after(&rows);
         rows.truncate(max_rows);
         if rows.is_empty() {
             return status("That's all", "No later timers", overlay);
@@ -1829,14 +1850,19 @@ fn build_scene(
         }
         [row] => {
             let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
-            let detail = match (row.pin_order, row.label.as_str()) {
-                _ if row.sort_key == f64::MAX => "",
-                _ if row.sort_key > 0.0 => ["Next up", "Later"][cfg.later as usize],
+            let next = after(&rows).into_iter().find(|r| !cfg.later && r.sort_key > 0.0 && r.sort_key < f64::MAX);
+            let todo = match (row.pin_order, row.label.as_str()) {
+                _ if row.sort_key > 0.0 => "",
                 (2, "Plots") => "Plant",
                 (2, _) => "Harvest",
                 _ => "Now",
             };
-            single(&row.label, &row.value_wide, detail, row.color, glyph, overlay)
+            let mut scene = single(&row.label, &row.value_wide, todo, row.color, glyph, overlay);
+            // Always two timers: of the second one only the time, in its colour.
+            if let (Scene::Single { detail, detail_color, .. }, Some(next)) = (&mut scene, next) {
+                (*detail, *detail_color) = (next.value_wide, next.color);
+            }
+            scene
         }
         _ => {
             let max_rows = rows.len().clamp(2, max_rows);
@@ -2394,9 +2420,29 @@ mod tests {
                 _ => panic!("one row expected"),
             }
         };
-        assert_eq!(look(json!({"ReadyCount": 1, "AtLeast": true, "NextCrop": "Wheat"}), true), "Wheat|Ready|Harvest");
-        assert_eq!(look(json!({"ReadyCount": 3, "AtLeast": true, "NextCrop": "Wheat"}), true), "Farm|Ready|Harvest");
+        // While the game is closed there is always its limit as the next timer.
+        assert_eq!(look(json!({"ReadyCount": 1, "AtLeast": true, "NextCrop": "Wheat"}), true), "Wheat|Ready|1d 00h");
+        assert_eq!(look(json!({"ReadyCount": 3, "AtLeast": true, "NextCrop": "Wheat"}), true), "Farm|Ready|1d 00h");
         assert_eq!(look(json!({"ReadyCount": 2, "NextCrop": "Wheat"}), false), "Farm|2 ready|Harvest");
+    }
+
+    #[test]
+    fn a_single_timer_has_the_next_ones_time_below() {
+        let mut data = reading(1_000_000, 53_460.0, &[]);
+        data["farming"] = json!({"ReadyCount": 0, "NextSeconds": 13_140.0, "NextCrop": "Wheat"});
+        let look = |data: &Value, settings: Value| {
+            let mut track = CountdownTrack::default();
+            track.ingest(data, 1_000_000);
+            match build_scene(data, &track, 1_000_000, &HashSet::new(), &Config::from(&settings), false, None) {
+                Scene::Single { header, value, detail, detail_color, .. } => format!("{header}|{value}|{detail}|{detail_color}"),
+                _ => panic!("one row expected"),
+            }
+        };
+        assert_eq!(look(&data, json!({})), "Wheat|3h 39m|14h 51m|#ffcc72");
+        assert_eq!(look(&data, json!({"overviewMaxHours": 1})), "Wheat|3h 39m|14h 51m|#ffcc72");
+        assert_eq!(look(&data, json!({"ovActive": "off"})), "Wheat|3h 39m||#e8f0fa");
+        data["farming"]["ReadyCount"] = json!(2);
+        assert_eq!(look(&data, json!({})), "Farm|2 ready|14h 51m|#ffcc72");
     }
 
     #[test]
