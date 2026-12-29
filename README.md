@@ -1,12 +1,12 @@
 # MelvorDeck
 
-**[Melvor Idle 2](https://store.steampowered.com/app/3218350/) timers on an Elgato Stream Deck, for [OpenDeck](https://github.com/nekename/OpenDeck) on Linux.** One key or dial shows what runs out or gets ready next, also while the game is closed, so you know when the game needs you again.
+**[Melvor Idle 2](https://store.steampowered.com/app/3218350/) timers on an Elgato Stream Deck, for [OpenDeck](https://github.com/nekename/OpenDeck) on Linux.** One key or dial shows what runs out or gets ready next, also while the game is closed, so you know when the game needs you again. Tested on CachyOS (Arch-based, KDE Plasma 6) with a Stream Deck+.
 
 ![A key with one timer and the next one's time below, the later timers after a tap, a pet banner, and a dial with a warning](docs/keys.png)
 
 *Drawn by the test program with made-up numbers.*
 
-> 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (Claude and Gemini). Ville decided what to make and tried it on a Stream Deck+. Look through the code before you run it.
+> 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (Claude and Gemini). Ville decided what to make and tried it out. Look through the code before you run it.
 
 ## What it shows
 
@@ -78,6 +78,6 @@ Timers over 12 hours away are left out of the normal list. That limit, the rows,
 
 ## About
 
-A hobby project, tested on one computer (CachyOS, Stream Deck+). The game is in alpha, so an update can break the mod. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are in [REBUILD.md](REBUILD.md).
+A hobby project, tested on one computer. The game is in alpha, so an update can break the mod. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are in [REBUILD.md](REBUILD.md).
 
 Not connected to Games by Malcs, Jagex, falorfrozen, Elgato or OpenDeck. [MIT licence](LICENSE), for what is in this repository.
