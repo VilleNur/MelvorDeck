@@ -33,8 +33,8 @@
 | With the game closed the timers go on, unmarked, and without warnings or sounds (0.9) | The point is to know when the game needs attention again. Asked for this way: urgent things only while the game is open |
 | The plugin keeps the last readings, not the mod | The mod's file is gone when the game closes, and the plugin also sees a crash |
 | Closed timers stop at the game's own limit (`offlineMax`) | The game makes no progress after it |
-| The overview hides timers over 12 hours (15 until 0.13), and petting and maintenance are off (0.10) | Asked for: they need no attention now. A pinned row or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
-| One timer for an activity's materials, the first to run out (0.10) | Everything stops then. The others are an option |
+| The overview hides timers over 12 hours (15 until 0.13), and petting and maintenance are off (0.10) | Asked for: they need no attention now. A row set to Always or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
+| One timer for an activity's materials, the first to run out (0.10) | Everything stops then |
 | Potions are off (0.10) | The activity goes on without them. The mod marks worn items that a Herblore recipe makes, since items aren't marked as potions. Potions used up as ingredients still count |
 | Levels are off (0.10) | Asked for. When on, a level that comes after the first material runs out is hidden, unless pinned |
 | Holding the key starts the game, the dial's knob doesn't (0.10) | The knob is pressed by accident too easily. It goes through Steam, so the save backup still runs. Not again within 30 seconds, while the game loads |
@@ -45,7 +45,7 @@
 | Alert style "No sign" still sounds (0.11) | The sound has its own switch |
 | The timer list is the only view (0.12) | The other views (supplies, level, farming, ranching) repeated it and nobody used them. Changing, ordering and cycling views went too. A tap now clears the warning instead |
 | Of several materials only the first to run out, without an option (0.12) | The activity stops then, so the others say nothing |
-| A crop that got ready while the game was closed says "Wheat, Ready, Harvest" (0.14.2) | "1+ ready, Next up" wasn't understood |
+| A crop that got ready while the game was closed says "Wheat, Ready" (0.14.2) | "1+ ready" wasn't understood |
 | A single timer has the time of the next one below it (0.15) | "Next up" said nothing. There are always two timers to see |
 | With nothing to clear, a tap shows the timers that come after those on the key, without the hour limit, for 15 seconds (0.14) | To check before bedtime what comes next. No option for it |
 | Few options with short names (0.13) | Asked for. Icon, bigger text and hiding levels out of reach are always on; font, frame, blink time, dot and tinted background are gone. Banners for mastery ranks and Slayer tasks are off by default |

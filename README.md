@@ -1,82 +1,86 @@
 # MelvorDeck
 
-> ## 🤖 Made with AI
-> **The code, tests, texts and icon here were written by AI assistants**, mostly Gemini by Google and Claude by Anthropic. Ville decided what to make and tried it on a Stream Deck+.
->
-> Don't assume that a person has checked every line. Look through the code before you run it, and expect mistakes. The mod and the plugin have no AI in them and send nothing to one.
+**[Melvor Idle 2](https://store.steampowered.com/app/3218350/) timers on an Elgato Stream Deck, for [OpenDeck](https://github.com/nekename/OpenDeck) on Linux.** One key or dial shows what runs out or gets ready next, also while the game is closed, so you know when the game needs you again.
 
-A key and dial for a Stream Deck with [OpenDeck](https://github.com/nekename/OpenDeck) on Linux, showing what is going on in Melvor Idle 2: when supplies run out, the next level, farming and wine, ranching and money, and banners for pets, new items, a full bank and similar.
+![A key with one timer and the next one's time below, the later timers after a tap, a pet banner, and a dial with a warning](docs/keys.png)
 
-![Three keys with two timers, three timers and a pet banner, and the dial's strip with a warning](docs/keys.png)
+*Drawn by the test program with made-up numbers.*
 
-*Pictures from the test program, with made-up numbers.*
+> 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (Claude and Gemini). Ville decided what to make and tried it on a Stream Deck+. Look through the code before you run it.
 
-This is a hobby project, tested on one computer: Arch Linux (CachyOS) with a Stream Deck+. It is not connected to Games by Malcs, Jagex, the mod loader's author, Elgato or OpenDeck. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md).
+## What it shows
 
-It has two parts:
+- **Timers:** supplies of the current activity, crops you harvest by hand, wine, ranch food and ranch money. Optional: next level, potions, unplanted plots, petting and enclosure repairs.
+- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Sounds are optional. These come only while the game is open.
+- **Limit:** when the game stops making progress because it has been closed too long.
 
-- **The mod** (`bridge/`, C#) runs in the game and writes the current numbers once a second to `$XDG_RUNTIME_DIR/melvor-deck-v1.json`. It only reads the game: it changes no items, money, settings or saves. Its own settings are in a JSON file next to it.
-- **The plugin** (`src/`, Rust) reads that file and draws the key or dial. It sends nothing to the game and doesn't use the network.
+Times are estimates from your recent use, so luck or a change of activity moves them.
 
-## Needs
+## What is included
 
-- Melvor Idle 2, the native Linux version from Steam. Tested with version 0.11.9. The game is in alpha, so an update can break the mod.
-- [Melvor Mod Loader](https://github.com/falorfrozen-cmd/MelvorModLoader) by falorfrozen, version 0.3.2. It is a separate project with its own licence and is **not included here**: get it from its author. Thanks to falorfrozen for the loader and its guide for modders.
-- [OpenDeck](https://github.com/nekename/OpenDeck). Tested with 2.14.
-- For building: Rust (tested with 1.101), the .NET 10 SDK (Arch: `dotnet-sdk-10.0`, as plain `dotnet-sdk` is a newer version), Python 3.11 or newer and `bsdtar`. Node.js is only for the tests of the settings page.
+| Folder | What |
+|---|---|
+| `bridge/` | The mod (C#) for [Melvor Mod Loader](https://github.com/falorfrozen-cmd/MelvorModLoader). Writes the current numbers to a file once a second. It only reads the game and never changes items, money or saves |
+| `src/`, `dev.deckplugins.melvor2.sdPlugin/` | The OpenDeck plugin (Rust) and its settings page. Reads that file and draws the key. Uses no network |
+| `safeguards/` | A script that copies your saves to a zip at each start of the game and keeps the last 30 |
+| `build.sh`, `install.sh`, `tests/` | Building, installing and testing |
+
+**Not included:** the game, the mod loader, or any of their files. The loader is falorfrozen's own project with its own licence.
 
 ## Installing
 
-1. Get this and the other plugins next to each other. This one uses their `sdk` folder, so the name `opendeck-plugins` matters. The other plugins needn't be installed.
+There is no ready-made download: `install.sh` builds everything on your computer. You need:
+
+- Melvor Idle 2, the native Linux version from Steam (tested with 0.11.9)
+- OpenDeck (tested with 2.14)
+- Rust, the .NET 10 SDK, Python 3.11 or newer, `bsdtar` and Git
+
+1. Get MelvorDeck, the SDK it uses and the mod loader's source, next to each other:
 
    ```bash
-   git clone https://github.com/VilleNur/Ville-opendeck-plugins.git opendeck-plugins
    git clone https://github.com/VilleNur/MelvorDeck.git
+   git clone https://github.com/VilleNur/Ville-opendeck-plugins.git opendeck-plugins
+   git clone https://github.com/falorfrozen-cmd/MelvorModLoader.git
    ```
-2. Get the mod loader. For Linux you build its zip yourself, as its [README](https://github.com/falorfrozen-cmd/MelvorModLoader#linux) says under *Packaging the Linux zip*.
-3. Close the game and install:
+2. Build the loader's Linux zip ([its instructions](https://github.com/falorfrozen-cmd/MelvorModLoader#packaging-the-linux-zip); tested with 0.3.2):
+
+   ```bash
+   bash MelvorModLoader/Dev/package-linux.sh "$HOME/.local/share/Steam/steamapps/common/Melvor Idle 2" "$PWD/MelvorModLoader-linux-x86_64.zip"
+   ```
+3. Close the game and install the loader, the mod and the plugin:
 
    ```bash
    cd MelvorDeck
-   ./install.sh --loader /path/to/MelvorModLoader-linux-x86_64.zip
+   ./install.sh --loader ../MelvorModLoader-linux-x86_64.zip
    ```
+4. For the save backups, set the game's launch options in Steam to the line that `install.sh` prints.
+5. In OpenDeck, drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial. If it isn't in the list, restart OpenDeck.
 
-   This builds and tests everything, then puts the loader and the mod in the game's folder and the plugin in OpenDeck. `--dry-run` only shows what it would do. Later, `git pull` in both folders and `./install.sh` are enough. If the action isn't in OpenDeck's list, restart OpenDeck.
-4. For save backups, set the game's launch options in Steam to `<your home folder>/.local/share/melvordeck/guard.py %command%`. Each start then copies the saves to a zip in `~/.local/state/melvordeck/backups` and keeps the last 30. If that fails you get a notification, and the game starts anyway.
+If Steam keeps the game somewhere else, set `GAME_DIR` to its folder. `./install.sh --dry-run` builds and only says what it would install.
 
-To play without mods, move `override.cfg` out of the game's folder. To remove everything, delete `override.cfg`, `data_MelvorModLoader_linuxbsd_x86_64` and `mods` there, clear the launch options, and remove the plugin in OpenDeck. The save backups and the last readings stay in `~/.local/state/melvordeck` until you delete them.
+**Updating:** `git pull` in `MelvorDeck` and `opendeck-plugins`, then `./install.sh` with the game closed.
 
-**Getting a save back:** close the game, and keep a copy of the current saves. Unpack a zip from before the problem somewhere else, and copy the character's file to `~/.local/share/Games By Malcs/Melvor Idle 2/steam/<account>/saves`.
+**Removing:** delete `override.cfg`, `data_MelvorModLoader_linuxbsd_x86_64` and `mods` from the game's folder (this removes the loader and all its mods), clear the launch options, and remove the plugin in OpenDeck. Backups and the last timers stay in `~/.local/state/melvordeck`.
 
 ## Using it
 
-Drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial.
-
 | | Key | Dial |
 |---|---|---|
-| Clear a banner or warning | tap | tap the strip |
-| See the later timers for 15 seconds | tap | tap the strip |
-| Clear them all | hold for half a second | press |
-| Start Melvor when it is closed | hold for half a second | touch and hold the strip |
+| Later timers for 15 seconds, or clear a banner or warning | tap | tap the strip |
+| Clear all banners and warnings | hold | press, or hold the strip |
+| Start Melvor when it is closed | hold | hold the strip |
 
-What is listed, the number of rows, warnings, banners and sounds are in the key's settings in OpenDeck. In the game, the **Mods** menu has a MelvorDeck window with the mod's own settings and a test banner.
+Timers over 12 hours away are left out of the normal list. That limit, the rows, warnings, banners and sounds are in the key's settings in OpenDeck. The mod has a few settings of its own in the game's **Mods** menu.
 
-It shows the soonest timers and leaves out those with more than 12 hours to go. With fewer timers the rows get bigger. When only one is left, the time below it is the next one, however far away. An activity stops when its first material runs out, so only that one is shown. It goes on without its potion, so potions aren't shown either. Levels are off too; if you turn them on, one that your supplies don't last to stays hidden. Only crops you harvest by hand have a timer. Empty plots, animals that want petting and enclosures that need maintenance aren't mentioned unless you turn that on. All of this can be changed in the key's settings.
+**The key says**
+- **Offline:** no timers known. If the game is open, the mod didn't start: see `MelvorModLoader.log` in the game's folder.
+- **Learning:** too few actions seen for an estimate.
+- **Full:** the game has been closed too long and makes no more progress.
 
-Timers can also show when they finish (21:40) instead of the time left. Holding the key starts Melvor through Steam, and can be turned off.
+**Getting a save back:** close the game and copy the current saves somewhere safe. Then take the character's file from a zip in `~/.local/state/melvordeck/backups` and put it in `~/.local/share/Games By Malcs/Melvor Idle 2/steam/<account>/saves`.
 
-**When you close the game,** the timers go on, also after a restart of OpenDeck or the computer, because Melvor makes up for the time you were away. So the key tells when it needs you again. Urgent warnings, banners and sounds come only while the game is open. **Limit** is how long the game makes progress while it is closed (24 hours, or more with upgrades). After that it says **Full** and the timers stand still.
+## About
 
-- **Offline**: nothing known yet, or the game hasn't been open for a week. If it says this while you play, the mod didn't start (see `MelvorModLoader.log` in the game folder).
-- **Menu**: no character has been open yet. Otherwise the last timers go on until you open one. **Learning**: not enough actions seen yet for an estimate.
-- Times are estimates from recent use. Luck, a full bank or a change of activity changes them.
+A hobby project, tested on one computer (CachyOS, Stream Deck+). The game is in alpha, so an update can break the mod. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are in [REBUILD.md](REBUILD.md).
 
-## Building
-
-`./build.sh`, which `install.sh` runs, builds both parts into `build/` and runs all tests. It installs nothing. The game and the mod loader must be there, because the mod is built against their files.
-
-`GAME_DIR`, `LOADER_DIR` and `DOTNET_ROOT` point it to other places. For the reasons behind things, see [REBUILD.md](REBUILD.md).
-
-## Licence
-
-[MIT](LICENSE), for what is in this repository. The game and the mod loader have their own licences and are not part of it.
+Not connected to Games by Malcs, Jagex, falorfrozen, Elgato or OpenDeck. [MIT licence](LICENSE), for what is in this repository.
