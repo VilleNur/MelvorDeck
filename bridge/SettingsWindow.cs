@@ -112,9 +112,9 @@ internal sealed class SettingsWindow
 
         AddCycleRow(
             col,
-            "Tracker smoothing",
-            "Auto Longest uses longer history to stop food/rune jumps; In-Game Period matches your selected tracker tab.",
-            () => _settings.UseAutoLongestWindow ? "Auto Longest" : "In-Game Period",
+            "Base estimates on",
+            "Longest history: as much of the current activity as the game remembers, so the timers stay steady. Tracker tab: the period chosen in the game's own tracker, which follows changes faster but jumps more.",
+            () => _settings.UseAutoLongestWindow ? "Longest history" : "Tracker tab",
             () => { _settings.SmoothingMode = _settings.UseAutoLongestWindow ? "selected" : "auto"; Save(); });
 
         AddCycleRow(

@@ -493,6 +493,9 @@ struct Config {
     page_farming: bool,
     page_ranching: bool,
     overview_rows: OverviewRows,
+    /// Timers with longer to go than this stay off the overview.
+    overview_max_sec: f64,
+    adaptive_rows: bool,
     multi_active_drains: bool,
     ov_active: OverviewMode,
     ov_level: OverviewMode,
@@ -508,6 +511,9 @@ struct Config {
     sound_on_banner: bool,
     alert_farming_ready: bool,
     alert_ranch_attention: bool,
+    ranch_petting: bool,
+    /// Maintenance at or below this many percent needs a repair. 0: never mind.
+    ranch_maint_pct: f64,
     notify_new_items: bool,
     notify_pets: bool,
     rare_drop_max_chance: f64,
@@ -559,7 +565,9 @@ impl Config {
             page_farming: b("pageFarming", true),
             page_ranching: b("pageRanching", true),
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
-            multi_active_drains: b("multiActiveDrains", true),
+            overview_max_sec: Some(f("overviewMaxHours", 15.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
+            adaptive_rows: b("adaptiveRows", true),
+            multi_active_drains: b("multiActiveDrains", false),
             ov_active: OverviewMode::from_setting(s, "ovActive", "n4Active"),
             ov_level: OverviewMode::from_setting(s, "ovLevel", "n4Level"),
             ov_farming: OverviewMode::from_setting(s, "ovFarming", "n4Farming"),
@@ -574,6 +582,8 @@ impl Config {
             sound_on_banner: b("soundOnBanner", false),
             alert_farming_ready: b("alertFarmingReady", true),
             alert_ranch_attention: b("alertRanchAttention", true),
+            ranch_petting: b("ranchPetting", false),
+            ranch_maint_pct: f("ranchMaintPct", 0.0, 100.0),
             notify_new_items: b("notifyNewItems", true),
             notify_pets: b("notifyPets", true),
             rare_drop_max_chance: f("rareDropMaxPct", 0.0, 100.0) / 100.0,
@@ -1478,7 +1488,7 @@ fn available_views(data: &Value, cfg: &Config) -> Vec<View> {
     views
 }
 
-fn ranching_attention_summary(ranch: &Value) -> Option<(String, String, bool)> {
+fn ranching_attention_summary(ranch: &Value, cfg: &Config) -> Option<(String, String, bool)> {
     let sick = ranch["SickCount"].as_u64().unwrap_or(0);
     let hungry = ranch["HungryCount"].as_u64().unwrap_or(0);
     let low_maint = ranch["LowMaintenanceCount"].as_u64().unwrap_or(0);
@@ -1489,18 +1499,17 @@ fn ranching_attention_summary(ranch: &Value) -> Option<(String, String, bool)> {
     if hungry > 0 {
         return Some(("Hungry".into(), format!("{hungry} pen(s)"), true));
     }
-    if low_maint > 0 {
-        let pct = ranch["MinMaintenance"]
-            .as_f64()
-            .map(|m| format!("{}% maint", (m * 100.0).round() as u64))
-            .unwrap_or_else(|| "Needs repair".into());
-        return Some(("Repair".into(), pct, false));
+    if let Some(pct) = num(ranch, "MinMaintenance").map(|m| m * 100.0)
+        && pct <= cfg.ranch_maint_pct
+    {
+        return Some(("Repair".into(), format!("{}% maint", pct.round() as u64), false));
     }
-    if pets > 0 {
+    if pets > 0 && cfg.ranch_petting {
         let val = if pets == 1 { "1 pet".into() } else { format!("{pets} pets") };
         return Some((val, "Pet animals".into(), false));
     }
-    if ranch["Attention"].as_bool() == Some(true) {
+    // Something the counts don't tell. What they do tell was either shown above or isn't wanted.
+    if ranch["Attention"] == true && low_maint == 0 && pets == 0 {
         return Some(("Check".into(), "Ranching".into(), false));
     }
     None
@@ -1724,7 +1733,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
     if cfg.ov_ranching != OverviewMode::Off && data["ranching"].is_object() {
         let is_pin = cfg.ov_ranching == OverviewMode::Pin;
         let ranch = &data["ranching"];
-        let has_attention = if let Some((val, _, crit)) = ranching_attention_summary(ranch) {
+        let has_attention = if let Some((val, _, crit)) = ranching_attention_summary(ranch, cfg) {
             push(OverviewRow {
                 pinned: is_pin,
                 pin_order: 4,
@@ -1827,6 +1836,12 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
 
     pinned.sort_by_key(|r| r.pin_order);
     auto.sort_by(|a, b| a.sort_key.total_cmp(&b.sort_key));
+    let wanted = |r: &OverviewRow| r.highlight || r.sort_key <= cfg.overview_max_sec;
+    if pinned.is_empty() && !auto.iter().any(wanted) {
+        auto.truncate(1); // rather the soonest one than an empty key
+    } else {
+        auto.retain(wanted);
+    }
 
     let mut result = Vec::with_capacity(max_rows);
     for row in pinned.into_iter().take(max_rows) {
@@ -1935,7 +1950,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
     let ranch = &data["ranching"];
     if cfg.alert_ranch_attention
         && ranch.is_object()
-        && let Some((val, detail, critical)) = ranching_attention_summary(ranch)
+        && let Some((val, detail, critical)) = ranching_attention_summary(ranch, cfg)
     {
         candidates.push(Alert {
             kind: "ranch",
@@ -2038,7 +2053,17 @@ fn build_scene(
     match view {
         View::Next4 => {
             let max_rows = cfg.overview_rows.resolve(encoder);
-            Scene::Overview { rows: overview_rows(data, track, now, cfg, max_rows), max_rows, overlay, page }
+            let rows = overview_rows(data, track, now, cfg, max_rows);
+            match &rows[..] {
+                [row] if cfg.adaptive_rows => {
+                    let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
+                    single(&row.label, &row.value_wide, "Next up", row.color, glyph, overlay, page)
+                }
+                _ => {
+                    let max_rows = if cfg.adaptive_rows { rows.len().clamp(2, max_rows) } else { max_rows };
+                    Scene::Overview { rows, max_rows, overlay, page }
+                }
+            }
         }
         View::Active => match state {
             "idle" => single("MELVOR II", "Idle", "No action", "#99b3ce", Glyph::Gem, overlay, page),
@@ -2134,7 +2159,7 @@ fn build_scene(
             let money_t = track.remaining("money", now);
             let food_item = ranch["FoodItem"].as_str().unwrap_or("Food");
 
-            if let Some((val, detail, critical)) = ranching_attention_summary(ranch) {
+            if let Some((val, detail, critical)) = ranching_attention_summary(ranch, cfg) {
                 let color = if critical { &cfg.crit_color } else { &cfg.attn_color };
                 return single("RANCHING", &val, &detail, color, Glyph::Paw, overlay, page);
             }
@@ -2609,7 +2634,7 @@ mod tests {
         assert_eq!(rows4[3].label, "Flour");
 
         // Multi-ingredient OFF: only Sweet Dough from active skill, then Level, Farming, GP.
-        let cfg_single = Config::from(&json!({"overviewRows": "4", "multiActiveDrains": false}));
+        let cfg_single = Config::from(&json!({"overviewRows": "4", "multiActiveDrains": false, "overviewMaxHours": 0}));
         let rows_single = overview_rows(&data, &track, 10000, &cfg_single, 4);
         assert_eq!(rows_single[0].label, "Sweet Dough");
         assert_eq!(rows_single[1].label, "Lvl 80");
@@ -2763,7 +2788,7 @@ mod tests {
         assert!(key_svg.contains("TEST ALERT!") && key_svg.contains("A&apos;s &amp; B&apos;s") && key_svg.contains(r#"font-size="22""#));
 
         // 2-row stacked overview renders big 27px mono timers cleanly for 6-char values!
-        let cfg_2 = Config::from(&json!({"overviewRows": "2"}));
+        let cfg_2 = Config::from(&json!({"overviewRows": "2", "overviewMaxHours": 0, "ranchMaintPct": 75, "ranchPetting": true}));
         let rows2 = overview_rows(&data, &track, 10000, &cfg_2, 2);
         let scene2 = Scene::Overview { rows: rows2, max_rows: 2, overlay: None, page: Some((0, 2)) };
         let svg2 = render_key(&scene2);
@@ -2887,7 +2912,7 @@ mod tests {
     #[test]
     fn more_pets_wanted_is_not_a_new_alert_but_a_sick_animal_is() {
         let mut track = CountdownTrack::default();
-        let mut k = Key::new(json!("k"), "Keypad".into(), json!({}));
+        let mut k = Key::new(json!("k"), "Keypad".into(), json!({"ranchPetting": true}));
         let ranch = |at: u64, pets: u64, sick: u64| {
             let mut d = reading(at, 90_000.0, &[]);
             d["ranching"] = json!({"PetsNeeded": pets, "SickCount": sick});
@@ -2947,6 +2972,57 @@ mod tests {
         let at = reading["at"].as_u64().unwrap();
         assert_eq!(seen.follow(Some(reading.clone()), at + 100), reading);
         seen
+    }
+
+    #[test]
+    fn overview_leaves_out_long_timers_and_adapts_to_the_rest() {
+        let mut data = reading(1_000_000, 170_000.0, &[]);
+        data["reading"]["Target"] = json!(73);
+        data["reading"]["LevelSeconds"] = json!(2000.0);
+        data["wine"] = json!({"Item": "Wine", "Seconds": 148_000.0});
+        data["farming"] = json!({"ReadyCount": 0, "NextSeconds": 2600.0, "NextCrop": "Apple Tree"});
+        data["money"] = json!({"NetPerHour": 31_000.0});
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, 1_000_100);
+        let show = |data: &Value, track: &CountdownTrack, settings: Value| {
+            let cfg = Config::from(&settings);
+            match build_scene(data, track, 1_000_100, View::Next4, &HashSet::new(), &cfg, true, None, false, None) {
+                Scene::Overview { rows, max_rows, .. } => (max_rows, rows.into_iter().map(|r| r.label).collect::<Vec<_>>().join(",")),
+                Scene::Single { header, .. } => (1, header),
+                Scene::Banner { .. } => panic!("no banner here"),
+            }
+        };
+        let is = |n: usize, s: &str| (n, s.to_string());
+        assert_eq!(show(&data, &track, json!({})), is(2, "Lvl 73,Apple Tree"));
+        assert_eq!(show(&data, &track, json!({"adaptiveRows": false})), is(4, "Lvl 73,Apple Tree"));
+        assert_eq!(show(&data, &track, json!({"overviewMaxHours": 0})), is(4, "Lvl 73,Apple Tree,Wine,Dough"));
+        assert_eq!(show(&data, &track, json!({"overviewMaxHours": 42})), is(3, "Lvl 73,Apple Tree,Wine"));
+        assert_eq!(show(&data, &track, json!({"ovWine": "pin"})), is(3, "Wine,Lvl 73,Apple Tree"));
+        // Of several materials only the first to run out.
+        let mut cooking = data.clone();
+        cooking["activeDrains"] = json!([{"Name": "Milk", "Seconds": 900.0}, {"Name": "Flour", "Seconds": 1200.0}]);
+        let mut cook = CountdownTrack::default();
+        cook.ingest(&cooking, 1_000_100);
+        assert_eq!(show(&cooking, &cook, json!({})), is(3, "Milk,Lvl 73,Apple Tree"));
+        assert_eq!(show(&cooking, &cook, json!({"multiActiveDrains": true})), is(4, "Milk,Flour,Lvl 73,Apple Tree"));
+        // A warning is shown although it is further away.
+        assert_eq!(show(&data, &track, json!({"wineWarnHours": 48})), is(3, "Lvl 73,Apple Tree,Wine"));
+        assert_eq!(show(&data, &track, json!({"ovLevel": "off"})), is(1, "Apple Tree"));
+        // Nothing within the limit: the soonest one, not an empty key.
+        assert_eq!(show(&data, &track, json!({"ovLevel": "off", "ovFarming": "off"})), is(1, "Wine"));
+    }
+
+    #[test]
+    fn petting_and_maintenance_show_only_when_asked_for() {
+        let what = |ranch: Value, settings: Value| ranching_attention_summary(&ranch, &Config::from(&settings)).map(|s| s.0);
+        let calm = json!({"Attention": true, "PetsNeeded": 2, "LowMaintenanceCount": 1, "MinMaintenance": 0.72});
+        assert_eq!(what(calm.clone(), json!({})), None);
+        assert_eq!(what(calm.clone(), json!({"ranchPetting": true})).unwrap(), "2 pets");
+        assert_eq!(what(calm.clone(), json!({"ranchMaintPct": 75})).unwrap(), "Repair");
+        assert_eq!(what(calm, json!({"ranchMaintPct": 50})), None);
+        assert_eq!(what(json!({"SickCount": 1, "PetsNeeded": 2}), json!({})).unwrap(), "1 sick");
+        assert_eq!(what(json!({"HungryCount": 1}), json!({})).unwrap(), "Hungry");
+        assert_eq!(what(json!({"Attention": true}), json!({})).unwrap(), "Check");
     }
 
     #[test]

@@ -12,6 +12,12 @@ plugin="$XDG_CONFIG_HOME/opendeck/plugins/dev.deckplugins.melvor2.sdPlugin"
 mkdir -p "$t/bin" "$game" "$old/$name" "$old/mods/MelvorDeck" "$plugin"
 printf '#!/bin/sh\necho "$@" >> "%s/deck"\n' "$t" >"$t/bin/opendeck"
 printf '#!/bin/sh\nexit 0\n' >"$t/bin/pgrep"
+# The real game may be open during the tests: only programs in the made-up home folder count.
+cat >"$t/bin/readlink" <<X
+#!/bin/sh
+[ "\$1" != -f ] || exec $(command -v readlink) "\$@"
+p=\$($(command -v readlink) "\$@") && case \$p in "$t"/*) echo "\$p" ;; *) exit 1 ;; esac
+X
 chmod +x "$t"/bin/*
 loader() { mkdir -p "$1/$name"; echo dll >"$1/$name/MelvorModLoader.dll"; echo "\"MelvorModLoader/$2\"" >"$1/$name/MelvorModLoader.deps.json"; echo 'project/assembly_name="MelvorModLoader"' >"$1/override.cfg"; }
 echo game >"$game/MelvorIdle2.x86_64"

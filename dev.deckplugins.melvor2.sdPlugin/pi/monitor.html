@@ -35,7 +35,7 @@
   <details class="box" open>
     <summary>Overview Layout &amp; Sticky Items</summary>
     <div class="row">
-      <label for="overviewRows">Visible rows</label>
+      <label for="overviewRows">Most rows</label>
       <select data-option id="overviewRows">
         <option value="auto">Auto (3 on a key, 4 on a dial)</option>
         <option value="2">2 rows (Extra-large stacked)</option>
@@ -43,9 +43,14 @@
         <option value="4">4 rows (Compact horizontal)</option>
       </select>
     </div>
-    <label class="check"><input data-option type="checkbox" id="multiActiveDrains" checked /> Show multiple active ingredients (e.g. Cooking / Crafting)</label>
+    <label class="check"><input data-option type="checkbox" id="adaptiveRows" checked /> Fewer timers: fewer, bigger rows</label>
+    <div class="row">
+      <label for="overviewMaxHours">Hide timers over</label>
+      <div class="inline"><input data-num type="number" id="overviewMaxHours" min="0" max="720" value="15" /><span class="muted">hours (0 = show all)</span></div>
+    </div>
+    <label class="check"><input data-option type="checkbox" id="multiActiveDrains" /> Every material of an activity, not only the first to run out</label>
     <hr class="sep" />
-    <div class="muted" style="margin-bottom:4px"><b>Pin</b> = always stay at top · <b>Auto</b> = fill remaining slots by soonest ETA</div>
+    <div class="muted" style="margin-bottom:4px"><b>Pin</b> = always at the top, also when far away · <b>Auto</b> = the soonest ones, within the hours above</div>
     <div class="row">
       <label for="ovActive">Active supply</label>
       <select data-ov id="ovActive" data-legacy="n4Active">
@@ -153,7 +158,17 @@
     </div>
     <label class="check"><input data-option type="checkbox" id="soundOnBanner" /> Also play sound on popup drop/milestone banners</label>
     <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Alert when Farming crops are ready</label>
-    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Alert when Ranch animals need attention</label>
+    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Alert when Ranch animals are sick or hungry</label>
+    <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Ranching: also when animals want petting</label>
+    <div class="row">
+      <label for="ranchMaintPct">Ranch maintenance</label>
+      <select data-num id="ranchMaintPct">
+        <option value="0">Don't mention it</option>
+        <option value="75">At 75% or less</option>
+        <option value="50">At 50% or less</option>
+        <option value="25">At 25% or less</option>
+      </select>
+    </div>
     <div class="btn-row">
       <button type="button" class="btn" id="previewAlertBtn">Preview urgent alert (5 s)</button>
     </div>

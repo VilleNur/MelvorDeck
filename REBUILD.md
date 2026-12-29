@@ -33,6 +33,8 @@
 | With the game closed the timers go on, unmarked, and without warnings or sounds (0.9) | The point is to know when the game needs attention again. Asked for this way: urgent things only while the game is open |
 | The plugin keeps the last readings, not the mod | The mod's file is gone when the game closes, and the plugin also sees a crash |
 | Closed timers stop at the game's own limit (`offlineMax`) | The game makes no progress after it |
+| The overview hides timers over 15 hours, and petting and maintenance are off (0.10) | Asked for: they need no attention now. A pinned row or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
+| One timer for an activity's materials, the first to run out (0.10) | Everything stops then. The others are an option |
 | Banners are known by number and time | Numbers start again with every game start |
 | Food use comes from the recipe (`Recipe.Eats`) | The game's feeding uses that, not the modified value in `Stats` |
 | Bank full and failed purchases come from the event log's moves too | The game joins repeats to the old entry, so a second one was missed |

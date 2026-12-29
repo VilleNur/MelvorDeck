@@ -59,6 +59,8 @@ Drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial.
 
 The views, their order, the number of overview rows, warnings, sounds and colours are in the key's settings in OpenDeck. In the game, the **Mods** menu has a MelvorDeck window with the mod's own settings and a test banner.
 
+The overview shows the soonest timers and leaves out those with more than 15 hours to go. With fewer timers the rows get bigger. An activity stops when its first material runs out, so only that one is shown. Animals that want petting and enclosures that need maintenance aren't mentioned unless you turn that on. All of this can be changed in the key's settings.
+
 **When you close the game,** the timers go on, also after a restart of OpenDeck or the computer, because Melvor makes up for the time you were away. So the key tells when it needs you again. Urgent warnings, banners and sounds come only while the game is open. **Limit** is how long the game makes progress while it is closed (24 hours, or more with upgrades). After that it says **Full** and the timers stand still.
 
 - **Offline**: nothing known yet, or the game hasn't been open for a week. If it says this while you play, the mod didn't start (see `MelvorModLoader.log` in the game folder).

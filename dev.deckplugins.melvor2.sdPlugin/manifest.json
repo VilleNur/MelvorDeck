@@ -2,7 +2,7 @@
   "Name": "Melvor Idle 2 Monitor",
   "Description": "Unified Melvor Idle 2 OpenDeck key & dial: customizable 2–4 row sticky Overview, multi-ingredient timers, blinking urgent border alerts on all views, and pulsing drop/milestone banners.",
   "Author": "Ville",
-  "Version": "0.9.0",
+  "Version": "0.10.0",
   "CodePaths": {
     "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
   },
