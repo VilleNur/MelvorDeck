@@ -105,8 +105,8 @@ internal sealed class SettingsWindow
 
         AddToggleRow(
             col,
-            "Live OpenDeck export",
-            "Pause or resume writing live readings for OpenDeck.",
+            "Send timers to the Stream Deck",
+            "While this is off, the Stream Deck treats the game as closed: no warnings or banners.",
             () => _settings.Enabled,
             v => { _settings.Enabled = v; Save(); });
 
@@ -119,8 +119,8 @@ internal sealed class SettingsWindow
 
         AddCycleRow(
             col,
-            "Export interval",
-            "How often the bridge writes an updated snapshot (1s, 2s, or 3s).",
+            "Send every",
+            "How often the numbers are sent.",
             () => $"{_settings.ClampedIntervalMs / 1000}s",
             () =>
             {
