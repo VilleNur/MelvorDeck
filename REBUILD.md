@@ -43,6 +43,7 @@
 | Farming follows only crops to harvest by hand (0.11) | Auto-harvest does the rest, and trees that give bonuses are never harvested. Before, a closed game could say "1+ ready" when nothing was |
 | Money keeps the last income for up to 3 minutes after a change of activity (0.11) | The tracker starts from nothing then, and no income looked like running out of GP |
 | Each kind of reading fails on its own (0.11) | A game update that breaks one shouldn't blank the key. The loader's log names it |
+| Banner events only pass on to another method, through `Faults.Event` (0.15.1) | The game raises them in the middle of its own work. After a game update, a method that uses something that is gone fails before its first line, so its own `try` is too late. Errors are logged once |
 | Alert style "No sign" still sounds (0.11) | The sound has its own switch |
 | The timer list is the only view (0.12) | The other views (supplies, level, farming, ranching) repeated it and nobody used them. Changing, ordering and cycling views went too. A tap now clears the warning instead |
 | Of several materials only the first to run out, without an option (0.12) | The activity stops then, so the others say nothing |

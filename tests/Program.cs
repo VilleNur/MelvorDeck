@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Reflection.Emit;
 using MelvorDeck;
 using System.Text.Json;
 
@@ -131,11 +133,42 @@ Check(document.RootElement.GetProperty("offlineMax").GetDouble() == 86400, "offl
 
 // ModSettings round-trip & defaults
 var settingsFile = Path.Combine(dir, "settings.json");
-var s1 = ModSettings.Load(settingsFile);
+var logged = new List<string>();
+var s1 = ModSettings.Load(settingsFile, logged.Add);
 Check(s1.Enabled && s1.UseAutoLongestWindow && s1.ClampedIntervalMs == 1000, "default mod settings");
 s1.Enabled = false;
 s1.SmoothingMode = "selected";
 s1.IntervalMs = 2000;
-s1.Save(settingsFile);
-var s2 = ModSettings.Load(settingsFile);
+s1.Save(settingsFile, logged.Add);
+var s2 = ModSettings.Load(settingsFile, logged.Add);
 Check(!s2.Enabled && !s2.UseAutoLongestWindow && s2.ClampedIntervalMs == 2000, "mod settings save/load round-trip");
+Check(logged.Count == 0, "nothing logged when settings work");
+File.WriteAllText(settingsFile, "{ broken");
+Check(ModSettings.Load(settingsFile, logged.Add).Enabled && logged is [var unread] && unread.StartsWith("Can't read the settings"), "broken settings are logged and the usual ones used");
+s1.Save(Path.Combine(settingsFile, "in-a-file", "settings.json"), logged.Add);
+Check(logged is [_, var unsaved] && unsaved.StartsWith("Can't save the settings") && !unsaved.Contains(dir), "settings that can't be saved are logged, without the path");
+
+// Errors in one part
+logged.Clear();
+var faults = new Faults(logged.Add);
+for (int i = 0; i < 3; i++) faults.Event("pets", () => throw new MissingMethodException("Method not found: 'Pet.Name'."));
+Check(logged is ["Can't show banners for pets: MissingMethodException: Method not found: 'Pet.Name'."], "a broken event is logged once and says what is missing");
+faults.Event("pets", () => { });
+Check(logged.Count == 1, "events that work in between don't fill the log");
+faults.Part("wine", () => throw new InvalidOperationException("in /some/path"));
+faults.Part("wine", () => { });
+faults.Part("wine", () => { });
+Check(logged.Count == 3 && logged[1].StartsWith("Can't read wine: InvalidOperationException") && !logged[1].Contains("/some") && logged[2] == "Reading wine works again.", "a reading logs its failure and recovery");
+logged.Clear();
+// Like a method that uses something the game no longer has: it fails before its first line.
+var type = AssemblyBuilder.DefineDynamicAssembly(new("Broken"), AssemblyBuilderAccess.Run).DefineDynamicModule("Broken").DefineType("Broken", TypeAttributes.Public);
+var code = type.DefineMethod("Run", MethodAttributes.Public | MethodAttributes.Static, null, []).GetILGenerator();
+code.Emit(OpCodes.Pop);
+code.Emit(OpCodes.Ret);
+var broken = type.CreateType().GetMethod("Run")!.CreateDelegate<Action>();
+faults.Event("fish", () => broken());
+Check(logged is [var early] && early.Contains("InvalidProgramException"), "a method that can't even start is caught");
+new Faults(_ => throw new IOException()).Event("log", () => throw new Exception());
+Check(true, "a log that fails doesn't reach the game either");
+Parallel.For(0, 1000, i => faults.Event("many", () => throw new Exception()));
+Check(logged.Count == 2, "one line, also from many threads");

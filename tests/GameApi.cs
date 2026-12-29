@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
 internal static class GameApi
@@ -36,5 +37,28 @@ internal static class GameApi
             Console.WriteLine($"OK  {number.Name} sample window across ring wrap and recipe change");
         }
         Console.WriteLine("OK  loader interface and mod instantiation");
+        BrokenEvents(game, mod);
+    }
+
+    // The game raises these in the middle of its own work, so an error in them must stay in the mod.
+    private static void BrokenEvents(Assembly game, Type mod)
+    {
+        const BindingFlags own = BindingFlags.Instance | BindingFlags.NonPublic;
+        var instance = Activator.CreateInstance(mod);
+        var log = new List<string>();
+        mod.GetField("_log", own)!.SetValue(instance, (Action<string>)log.Add);
+        // A loaded game with nothing in it, so that reading it fails.
+        var empty = RuntimeHelpers.GetUninitializedObject(game.GetType("GamesByMalcs.Melvor2.Game", true)!);
+        empty.GetType().GetProperty("IsSaveLoaded")!.SetValue(empty, true);
+        mod.GetField("_hookedGame", own)!.SetValue(instance, empty);
+        var events = mod.GetMethods(own).Where(m => m.Name.StartsWith("On") && m.GetParameters() is [{ Name: "sender" }, _]).ToList();
+        if (events.Count != 5) throw new Exception($"{events.Count} game events instead of 5");
+        foreach (var handler in events)
+        {
+            int before = log.Count;
+            for (int i = 0; i < 2; i++) handler.Invoke(instance, [null, null]);
+            if (log.Count != before + 1) throw new Exception($"{handler.Name} logged {log.Count - before} lines instead of 1");
+            Console.WriteLine($"OK  {handler.Name} keeps its error: {log[^1]}");
+        }
     }
 }

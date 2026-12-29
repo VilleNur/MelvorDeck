@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../bridge/Estimate.cs"/>
+    <Compile Include="../bridge/Faults.cs"/>
     <Compile Include="../bridge/ModSettings.cs"/>
   </ItemGroup>
 </Project>

@@ -44,7 +44,7 @@ internal sealed class SettingsWindow
 
     private void Save()
     {
-        _settings.Save(_settingsPath);
+        _settings.Save(_settingsPath, _ctx.Log);
         _onChanged();
     }
 

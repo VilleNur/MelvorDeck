@@ -30,13 +30,15 @@ public sealed class Mod : IMod
     private Game? _hookedGame;
     private (Game? Of, HashSet<Item> Items) _potions = (null, []);
     private readonly IncomeMemory<Currency> _income = new();
-    private readonly HashSet<string> _failing = [];
+    private readonly Faults _faults;
     private Action<string> _log = _ => { };
     private ThievingActionComponent? _hookedThieving;
     private FishingActionComponent? _hookedFishing;
     private SlayerTasksComponent? _hookedSlayer;
     private string? _lastAstroConstellation;
     private bool _lastAstroMaxed;
+
+    public Mod() => _faults = new(line => _log(line));
 
     public void OnLoad(ModContext ctx)
     {
@@ -48,7 +50,7 @@ public sealed class Mod : IMod
             return;
         }
         var settingsPath = Path.Combine(ctx.Directory, "settings.json");
-        _settings = ModSettings.Load(settingsPath);
+        _settings = ModSettings.Load(settingsPath, ctx.Log);
         long next = 0;
         _window = new SettingsWindow(
             ctx,
@@ -85,7 +87,7 @@ public sealed class Mod : IMod
             }
             catch (Exception ex)
             {
-                if (!failed) ctx.Log($"Timer unavailable: {ex.GetType().Name} in {ex.TargetSite?.Name}");
+                if (!failed) ctx.Log($"Timer unavailable: {Faults.Describe(ex)}");
                 failed = true;
                 next = now + 5000;
             }
@@ -168,62 +170,59 @@ public sealed class Mod : IMod
         return g is { IsSaveLoaded: true } && !g.Flags.IsOffline;
     }
 
-    private void OnEventLogEntryAdded(object? sender, ItemAddedEventArgs<IEventLogEntry> e)
+    // The game calls the On… methods in the middle of its own work. They only pass on to the one below, see Faults.
+    private void OnEventLogEntryAdded(object? sender, ItemAddedEventArgs<IEventLogEntry> e) => _faults.Event("the event log", () => EntryAdded(e));
+
+    private void EntryAdded(ItemAddedEventArgs<IEventLogEntry> e)
     {
-        try
+        if (!IsLiveGameplay()) return;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        switch (e.Item)
         {
-            if (!IsLiveGameplay()) return;
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            switch (e.Item)
+            case NewItemFoundEventLogEntry newItem:
+                _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), "", nowMs);
+                break;
+            case PetFoundEventLogEntry pet:
             {
-                case NewItemFoundEventLogEntry newItem:
-                    _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), "", nowMs);
-                    break;
-                case PetFoundEventLogEntry pet:
-                {
-                    string desc = pet.GetPlainDescription().Trim();
-                    string detail = ExtractPetName(desc);
-                    _notices.Push("pet", "PET FOUND!", detail, "", nowMs);
-                    break;
-                }
-                case BankFullItemEventLogEntry:
-                    PushBankFull(nowMs, cooldownMs: 30_000);
-                    break;
-                case ActionStoppedWithReasonEventLogEntry stopped:
-                {
-                    string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
-                    string reason = stopped.GetPlainDescription().Trim();
-                    _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, cooldownMs: 10_000);
-                    break;
-                }
-                case RanchingFailedToAutoBuyAnimal:
-                    PushRebuyFail(nowMs, cooldownMs: 30_000);
-                    break;
-                case MasteryGuildRankUpEventLogEntry rankUp:
-                {
-                    string desc = rankUp.GetPlainDescription().Trim();
-                    string detail = desc.Replace(" achieved.", "", StringComparison.OrdinalIgnoreCase).Trim();
-                    if (string.IsNullOrEmpty(detail)) detail = "New Rank";
-                    _notices.Push("mastery", "MASTERY UP!", detail, "Mastery", nowMs);
-                    break;
-                }
+                string desc = pet.GetPlainDescription().Trim();
+                string detail = ExtractPetName(desc);
+                _notices.Push("pet", "PET FOUND!", detail, "", nowMs);
+                break;
+            }
+            case BankFullItemEventLogEntry:
+                PushBankFull(nowMs, cooldownMs: 30_000);
+                break;
+            case ActionStoppedWithReasonEventLogEntry stopped:
+            {
+                string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
+                string reason = stopped.GetPlainDescription().Trim();
+                _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, cooldownMs: 10_000);
+                break;
+            }
+            case RanchingFailedToAutoBuyAnimal:
+                PushRebuyFail(nowMs, cooldownMs: 30_000);
+                break;
+            case MasteryGuildRankUpEventLogEntry rankUp:
+            {
+                string desc = rankUp.GetPlainDescription().Trim();
+                string detail = desc.Replace(" achieved.", "", StringComparison.OrdinalIgnoreCase).Trim();
+                if (string.IsNullOrEmpty(detail)) detail = "New Rank";
+                _notices.Push("mastery", "MASTERY UP!", detail, "Mastery", nowMs);
+                break;
             }
         }
-        catch { }
     }
 
     // The game adds a repeat to the entry it has already logged (for 60 hours when an item is lost to a
     // full bank, for an hour when an animal can't be bought) and moves that entry to the top.
-    private void OnEventLogEntryMoved(object? sender, ItemMovedEventArgs<IEventLogEntry> e)
+    private void OnEventLogEntryMoved(object? sender, ItemMovedEventArgs<IEventLogEntry> e) => _faults.Event("repeated events", () => EntryMoved(e));
+
+    private void EntryMoved(ItemMovedEventArgs<IEventLogEntry> e)
     {
-        try
-        {
-            if (!IsLiveGameplay()) return;
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (e.Item is BankFullItemEventLogEntry) PushBankFull(nowMs, RepeatCooldownMs);
-            else if (e.Item is RanchingFailedToAutoBuyAnimal) PushRebuyFail(nowMs, RepeatCooldownMs);
-        }
-        catch { }
+        if (!IsLiveGameplay()) return;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (e.Item is BankFullItemEventLogEntry) PushBankFull(nowMs, RepeatCooldownMs);
+        else if (e.Item is RanchingFailedToAutoBuyAnimal) PushRebuyFail(nowMs, RepeatCooldownMs);
     }
 
     private void PushBankFull(long nowMs, long cooldownMs) =>
@@ -243,85 +242,68 @@ public sealed class Mod : IMod
         return string.IsNullOrEmpty(plainDesc) ? "New Pet" : plainDesc;
     }
 
-    private void OnThievingActionPerformed(object? sender, ThievingActionPerformedEventArgs e)
+    private void OnThievingActionPerformed(object? sender, ThievingActionPerformedEventArgs e) => _faults.Event("Thieving drops", () => Thieved(e));
+
+    private void Thieved(ThievingActionPerformedEventArgs e)
     {
-        try
+        if (!IsLiveGameplay() || !e.WasSuccessful || e.ItemsGained.Count == 0) return;
+        var table = e.ActiveRecipe.Recipe.RareDropTable;
+        var rareItems = table.Items;
+        if (rareItems.Count == 0) return;
+        double rareTableChance = e.ActiveRecipe.Stats.RareLootChance.Value;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var gained in e.ItemsGained)
         {
-            if (!IsLiveGameplay() || !e.WasSuccessful || e.ItemsGained.Count == 0) return;
-            var table = e.ActiveRecipe.Recipe.RareDropTable;
-            var rareItems = table.Items;
-            if (rareItems.Count == 0) return;
-            double rareTableChance = e.ActiveRecipe.Stats.RareLootChance.Value;
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var gained in e.ItemsGained)
+            if (gained.Quantity <= 0) continue;
+            double effectiveChance = 0;
+            bool isRare = false;
+            foreach (var drop in rareItems)
             {
-                if (gained.Quantity <= 0) continue;
-                double effectiveChance = 0;
-                bool isRare = false;
-                foreach (var drop in rareItems)
+                if (drop.Item == gained.Item)
                 {
-                    if (drop.Item == gained.Item)
-                    {
-                        isRare = true;
-                        effectiveChance += rareTableChance * table.GetItemChance(drop);
-                    }
-                }
-                // Skip common filler drops in the table (e.g., regular logs); OpenDeck filters further by user threshold.
-                if (isRare && effectiveChance > 0 && effectiveChance <= 0.05)
-                {
-                    _notices.Push("rare_drop", "RARE DROP!", gained.Item.DisplayName.GetPluralText(1), "Thieving", nowMs, chance: effectiveChance);
+                    isRare = true;
+                    effectiveChance += rareTableChance * table.GetItemChance(drop);
                 }
             }
-        }
-        catch { }
-    }
-
-    private void OnSpecialItemFished(object? sender, SpecialItemFishedEventArgs e)
-    {
-        try
-        {
-            if (!IsLiveGameplay()) return;
-            double? chance = null;
-            foreach (var node in e.Recipe.Stats.SpecialProductChances.Values)
+            // Skip common filler drops in the table (e.g., regular logs); OpenDeck filters further by user threshold.
+            if (isRare && effectiveChance > 0 && effectiveChance <= 0.05)
             {
-                if (node.Value.Item == e.SpecialItem.Item)
-                {
-                    chance = node.Value.Chance;
-                    break;
-                }
+                _notices.Push("rare_drop", "RARE DROP!", gained.Item.DisplayName.GetPluralText(1), "Thieving", nowMs, chance: effectiveChance);
             }
-            if (chance is > 0.05) return;
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            _notices.Push("rare_drop", "RARE CATCH!", e.SpecialItem.Item.DisplayName.GetPluralText(1), "Fishing", nowMs, chance: chance);
         }
-        catch { }
     }
 
-    private void OnSlayerTaskCompleted(object? sender, TaskCompletedEventArgs e)
+    private void OnSpecialItemFished(object? sender, SpecialItemFishedEventArgs e) => _faults.Event("Fishing catches", () => Fished(e));
+
+    private void Fished(SpecialItemFishedEventArgs e)
     {
-        try
+        if (!IsLiveGameplay()) return;
+        double? chance = null;
+        foreach (var node in e.Recipe.Stats.SpecialProductChances.Values)
         {
-            if (!IsLiveGameplay()) return;
-            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string enemy = e.Enemy?.DisplayName.Text ?? "Task Complete";
-            _notices.Push("slayer", "SLAYER DONE", enemy, "Slayer", nowMs);
+            if (node.Value.Item == e.SpecialItem.Item)
+            {
+                chance = node.Value.Chance;
+                break;
+            }
         }
-        catch { }
+        if (chance is > 0.05) return;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _notices.Push("rare_drop", "RARE CATCH!", e.SpecialItem.Item.DisplayName.GetPluralText(1), "Fishing", nowMs, chance: chance);
+    }
+
+    private void OnSlayerTaskCompleted(object? sender, TaskCompletedEventArgs e) => _faults.Event("Slayer tasks", () => SlayerTaskDone(e));
+
+    private void SlayerTaskDone(TaskCompletedEventArgs e)
+    {
+        if (!IsLiveGameplay()) return;
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string enemy = e.Enemy?.DisplayName.Text ?? "Task Complete";
+        _notices.Push("slayer", "SLAYER DONE", enemy, "Slayer", nowMs);
     }
 
     /// <summary>A game update can break one kind of reading. The others go on without it.</summary>
-    private void Part(string name, Action read)
-    {
-        try
-        {
-            read();
-            if (_failing.Remove(name)) _log($"Reading {name} works again.");
-        }
-        catch (Exception ex)
-        {
-            if (_failing.Add(name)) _log($"Can't read {name}: {ex.GetType().Name} in {ex.TargetSite?.Name}");
-        }
-    }
+    private void Part(string name, Action read) => _faults.Part(name, read);
 
     private Payload Capture()
     {

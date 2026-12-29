@@ -21,7 +21,7 @@ internal sealed class ModSettings
         _ => 3000
     };
 
-    public static ModSettings Load(string path)
+    public static ModSettings Load(string path, Action<string> log)
     {
         try
         {
@@ -29,13 +29,14 @@ internal sealed class ModSettings
             var loaded = JsonSerializer.Deserialize<ModSettings>(File.ReadAllBytes(path));
             return loaded ?? new ModSettings();
         }
-        catch
+        catch (Exception ex)
         {
+            log($"Can't read the settings, using the usual ones: {Faults.Describe(ex)}");
             return new ModSettings();
         }
     }
 
-    public void Save(string path)
+    public void Save(string path, Action<string> log)
     {
         try
         {
@@ -45,7 +46,7 @@ internal sealed class ModSettings
             File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions));
             File.Move(temp, path, overwrite: true);
         }
-        catch { }
+        catch (Exception ex) { log($"Can't save the settings: {Faults.Describe(ex)}"); }
     }
 
     public void ResetDefaults()
