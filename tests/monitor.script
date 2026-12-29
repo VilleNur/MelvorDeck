@@ -1,0 +1,26 @@
+appear Keypad k2 dev.deckplugins.melvor2.monitor {"overviewRows":"2","cycleSec":0}
+appear Keypad k3 dev.deckplugins.melvor2.monitor {"overviewRows":"3","cycleSec":0}
+appear Keypad k4 dev.deckplugins.melvor2.monitor {"overviewRows":"4","cycleSec":0}
+appear Encoder dial dev.deckplugins.melvor2.monitor {"cycleSec":0}
+sleep 1500
+snap k2 1-two
+snap k3 1-three
+snap k4 1-four
+snap dial 1-dial
+rotate dial 1
+sleep 200
+snap dial 1-dial-next
+sleep 4500
+snap k3 2-banner
+snap dial 2-dial-banner
+keydown k3
+sleep 200
+snap k3 3-cleared
+wake
+sleep 1500
+snap k3 4-woken
+sleep 11000
+snap k3 5-closed
+snap k4 5-closed-four
+snap dial 5-dial-closed
+disappear k3

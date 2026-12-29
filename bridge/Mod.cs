@@ -1,0 +1,664 @@
+// Uses the Melvor Mod Loader API by falorfrozen.
+// Strictly read-only: observes game state and events, never modifies saves, inventory, or actions.
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.SlayerTasks;
+using GamesByMalcs.Melvor2.Components.Trackers;
+using GamesByMalcs.Melvor2.Core;
+using GamesByMalcs.Melvor2.Data.Currencies;
+using GamesByMalcs.Melvor2.Data.Items;
+using GamesByMalcs.Melvor2.Entities;
+using GamesByMalcs.Melvor2.Entities.Astrology;
+using GamesByMalcs.Melvor2.Entities.Combat;
+using GamesByMalcs.Melvor2.Entities.Farming;
+using GamesByMalcs.Melvor2.Entities.Fishing;
+using GamesByMalcs.Melvor2.Entities.Ranching;
+using GamesByMalcs.Melvor2.Entities.Thieving;
+using GamesByMalcs.Melvor2.EventLog;
+using MelvorModLoader;
+
+namespace MelvorDeck;
+
+public sealed class Mod : IMod
+{
+    private const int MinStableBuckets = 10;
+    private const long RepeatCooldownMs = 600_000;
+
+    private readonly NoticeQueue _notices = new();
+    private ModSettings _settings = new();
+    private SettingsWindow? _window;
+    private Game? _hookedGame;
+    private ThievingActionComponent? _hookedThieving;
+    private FishingActionComponent? _hookedFishing;
+    private SlayerTasksComponent? _hookedSlayer;
+    private string? _lastAstroConstellation;
+    private bool _lastAstroMaxed;
+
+    public void OnLoad(ModContext ctx)
+    {
+        var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        if (runtime == null || !Path.IsPathFullyQualified(runtime) || !Directory.Exists(runtime))
+        {
+            ctx.Log("XDG_RUNTIME_DIR unavailable. Timer disabled.");
+            return;
+        }
+        var settingsPath = Path.Combine(ctx.Directory, "settings.json");
+        _settings = ModSettings.Load(settingsPath);
+        long next = 0;
+        _window = new SettingsWindow(
+            ctx,
+            _settings,
+            settingsPath,
+            sendTestBanner: () =>
+            {
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                _notices.Push("test", "TEST ALERT!", "OpenDeck Connected", "MelvorDeck", nowMs);
+                next = 0;
+            },
+            onChanged: () => next = 0);
+        ctx.AddWindow("MelvorDeck", () => _window.Toggle());
+
+        bool failed = false;
+        ctx.Frame += () =>
+        {
+            long now = Environment.TickCount64;
+            if (now < next) return;
+            next = now + _settings.ClampedIntervalMs;
+            if (!_settings.Enabled)
+            {
+                try { _window?.UpdateLiveStatus("Status: Export paused (in-game toggle OFF)."); } catch { }
+                return;
+            }
+            try
+            {
+                var payload = Capture();
+                Snapshot.Publish(runtime, payload);
+                if (_window is { IsOpen: true })
+                    _window.UpdateLiveStatus(FormatStatus(payload));
+                if (failed) ctx.Log("Timer recovered.");
+                failed = false;
+            }
+            catch (Exception ex)
+            {
+                if (!failed) ctx.Log($"Timer unavailable: {ex.GetType().Name} in {ex.TargetSite?.Name}");
+                failed = true;
+                next = now + 5000;
+            }
+        };
+        ctx.Log("OpenDeck timer ready.");
+    }
+
+    private static string FormatStatus(Payload p)
+    {
+        var r = p.Reading;
+        var parts = new List<string> { $"Active: {r.State}" + (string.IsNullOrEmpty(r.Skill) ? "" : $" ({r.Skill})") };
+        if (p.Wine != null) parts.Add($"Wine: {p.Wine.Stock:N0}");
+        if (p.Farming != null) parts.Add($"Farm ready: {p.Farming.ReadyCount}");
+        if (p.Ranching != null) parts.Add($"Ranch auto-buy: {p.Ranching.AutoBuyCount}");
+        if (p.Astrology != null) parts.Add($"Astro: {p.Astrology.Constellation}");
+        return string.Join(" · ", parts);
+    }
+
+    private void SyncHooks(Game? game)
+    {
+        if (game is not { IsSaveLoaded: true })
+        {
+            UnhookAll();
+            return;
+        }
+        if (ReferenceEquals(_hookedGame, game)) return;
+
+        UnhookAll();
+        _hookedGame = game;
+        game.EventLog.EntryAdded += OnEventLogEntryAdded;
+        game.EventLog.EntryMoved += OnEventLogEntryMoved;
+
+        _hookedThieving = game.Entities.GetAllObjects().OfType<ThievingEntity>().FirstOrDefault()?.Action;
+        if (_hookedThieving != null)
+            _hookedThieving.ThievingActionPerformed += OnThievingActionPerformed;
+
+        _hookedFishing = game.Entities.GetAllObjects().OfType<FishingEntity>().FirstOrDefault()?.Action;
+        if (_hookedFishing != null)
+            _hookedFishing.SpecialItemFished += OnSpecialItemFished;
+
+        _hookedSlayer = game.Entities.GetAllObjects().OfType<CombatEntity>().FirstOrDefault()?.SlayerTasks;
+        if (_hookedSlayer != null)
+            _hookedSlayer.TaskCompleted += OnSlayerTaskCompleted;
+    }
+
+    private void UnhookAll()
+    {
+        if (_hookedGame != null)
+        {
+            _hookedGame.EventLog.EntryAdded -= OnEventLogEntryAdded;
+            _hookedGame.EventLog.EntryMoved -= OnEventLogEntryMoved;
+            _hookedGame = null;
+        }
+        if (_hookedThieving != null)
+        {
+            _hookedThieving.ThievingActionPerformed -= OnThievingActionPerformed;
+            _hookedThieving = null;
+        }
+        if (_hookedFishing != null)
+        {
+            _hookedFishing.SpecialItemFished -= OnSpecialItemFished;
+            _hookedFishing = null;
+        }
+        if (_hookedSlayer != null)
+        {
+            _hookedSlayer.TaskCompleted -= OnSlayerTaskCompleted;
+            _hookedSlayer = null;
+        }
+        _notices.Clear();
+        _lastAstroConstellation = null;
+        _lastAstroMaxed = false;
+    }
+
+    // Safe to call from any thread (game event handlers run on background thread during offline calc).
+    private bool IsLiveGameplay()
+    {
+        var g = _hookedGame;
+        return g is { IsSaveLoaded: true } && !g.Flags.IsOffline;
+    }
+
+    private void OnEventLogEntryAdded(object? sender, ItemAddedEventArgs<IEventLogEntry> e)
+    {
+        try
+        {
+            if (!IsLiveGameplay()) return;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            switch (e.Item)
+            {
+                case NewItemFoundEventLogEntry newItem:
+                    _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), "", nowMs);
+                    break;
+                case PetFoundEventLogEntry pet:
+                {
+                    string desc = pet.GetPlainDescription().Trim();
+                    string detail = ExtractPetName(desc);
+                    _notices.Push("pet", "PET FOUND!", detail, "", nowMs);
+                    break;
+                }
+                case BankFullItemEventLogEntry:
+                    PushBankFull(nowMs, cooldownMs: 30_000);
+                    break;
+                case ActionStoppedWithReasonEventLogEntry stopped:
+                {
+                    string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
+                    string reason = stopped.GetPlainDescription().Trim();
+                    _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, cooldownMs: 10_000);
+                    break;
+                }
+                case RanchingFailedToAutoBuyAnimal:
+                    PushRebuyFail(nowMs, cooldownMs: 30_000);
+                    break;
+                case MasteryGuildRankUpEventLogEntry rankUp:
+                {
+                    string desc = rankUp.GetPlainDescription().Trim();
+                    string detail = desc.Replace(" achieved.", "", StringComparison.OrdinalIgnoreCase).Trim();
+                    if (string.IsNullOrEmpty(detail)) detail = "New Rank";
+                    _notices.Push("mastery", "MASTERY UP!", detail, "Mastery", nowMs);
+                    break;
+                }
+            }
+        }
+        catch { }
+    }
+
+    // The game adds a repeat to the entry it has already logged (for 60 hours when an item is lost to a
+    // full bank, for an hour when an animal can't be bought) and moves that entry to the top.
+    private void OnEventLogEntryMoved(object? sender, ItemMovedEventArgs<IEventLogEntry> e)
+    {
+        try
+        {
+            if (!IsLiveGameplay()) return;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (e.Item is BankFullItemEventLogEntry) PushBankFull(nowMs, RepeatCooldownMs);
+            else if (e.Item is RanchingFailedToAutoBuyAnimal) PushRebuyFail(nowMs, RepeatCooldownMs);
+        }
+        catch { }
+    }
+
+    private void PushBankFull(long nowMs, long cooldownMs) =>
+        _notices.Push("bank_full", "BANK FULL!", "Items lost", "Bank", nowMs, cooldownMs, replace: true);
+
+    private void PushRebuyFail(long nowMs, long cooldownMs) =>
+        _notices.Push("rebuy_fail", "REBUY FAIL!", "Can't afford", "Ranching", nowMs, cooldownMs, replace: true);
+
+    private static string ExtractPetName(string plainDesc)
+    {
+        const string prefix = "You have located ";
+        if (plainDesc.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string rest = plainDesc[prefix.Length..].Trim().TrimEnd('!', '.');
+            if (!string.IsNullOrEmpty(rest)) return rest;
+        }
+        return string.IsNullOrEmpty(plainDesc) ? "New Pet" : plainDesc;
+    }
+
+    private void OnThievingActionPerformed(object? sender, ThievingActionPerformedEventArgs e)
+    {
+        try
+        {
+            if (!IsLiveGameplay() || !e.WasSuccessful || e.ItemsGained.Count == 0) return;
+            var table = e.ActiveRecipe.Recipe.RareDropTable;
+            var rareItems = table.Items;
+            if (rareItems.Count == 0) return;
+            double rareTableChance = e.ActiveRecipe.Stats.RareLootChance.Value;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var gained in e.ItemsGained)
+            {
+                if (gained.Quantity <= 0) continue;
+                double effectiveChance = 0;
+                bool isRare = false;
+                foreach (var drop in rareItems)
+                {
+                    if (drop.Item == gained.Item)
+                    {
+                        isRare = true;
+                        effectiveChance += rareTableChance * table.GetItemChance(drop);
+                    }
+                }
+                // Skip common filler drops in the table (e.g., regular logs); OpenDeck filters further by user threshold.
+                if (isRare && effectiveChance > 0 && effectiveChance <= 0.05)
+                {
+                    _notices.Push("rare_drop", "RARE DROP!", gained.Item.DisplayName.GetPluralText(1), "Thieving", nowMs, chance: effectiveChance);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void OnSpecialItemFished(object? sender, SpecialItemFishedEventArgs e)
+    {
+        try
+        {
+            if (!IsLiveGameplay()) return;
+            double? chance = null;
+            foreach (var node in e.Recipe.Stats.SpecialProductChances.Values)
+            {
+                if (node.Value.Item == e.SpecialItem.Item)
+                {
+                    chance = node.Value.Chance;
+                    break;
+                }
+            }
+            if (chance is > 0.05) return;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _notices.Push("rare_drop", "RARE CATCH!", e.SpecialItem.Item.DisplayName.GetPluralText(1), "Fishing", nowMs, chance: chance);
+        }
+        catch { }
+    }
+
+    private void OnSlayerTaskCompleted(object? sender, TaskCompletedEventArgs e)
+    {
+        try
+        {
+            if (!IsLiveGameplay()) return;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string enemy = e.Enemy?.DisplayName.Text ?? "Task Complete";
+            _notices.Push("slayer", "SLAYER DONE", enemy, "Slayer", nowMs);
+        }
+        catch { }
+    }
+
+    private Payload Capture()
+    {
+        var game = GameAccess.CurrentGame;
+        SyncHooks(game);
+        if (game is not { IsSaveLoaded: true }) return new(new("menu"));
+
+        var activeCurrencyPerHour = new Dictionary<Currency, double>();
+        var (reading, activeDrains) = CaptureActive(game, activeCurrencyPerHour);
+
+        WineReading? wine = null;
+        FarmingReading? farming = null;
+        RanchingReading? ranching = null;
+        MoneyReading? money = null;
+        AstrologyReading? astrology = null;
+
+        try { CaptureFarmingAndWine(game, out farming, out wine); } catch { }
+        try { CaptureRanchingAndMoney(game, activeCurrencyPerHour, out ranching, out money); } catch { }
+        try { astrology = CaptureAstrology(game); } catch { }
+
+        // How long the game makes progress while it is closed.
+        double? offlineMax = null;
+        try { offlineMax = game.OfflineProgress.Component.MaxOfflineTime / 1000.0; } catch { }
+
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (astrology != null)
+        {
+            if (_lastAstroConstellation == astrology.Constellation && !_lastAstroMaxed && astrology.IsMaxed && !game.Flags.IsOffline && !GameAccess.IsComputingOffline)
+            {
+                _notices.Push("astro_max", "ASTRO MAXED", astrology.Constellation, "Astrology", nowMs, cooldownMs: 60_000);
+            }
+            _lastAstroConstellation = astrology.Constellation;
+            _lastAstroMaxed = astrology.IsMaxed;
+        }
+        else
+        {
+            _lastAstroConstellation = null;
+            _lastAstroMaxed = false;
+        }
+
+        return new(reading, wine, farming, ranching, money, astrology, _notices.Snapshot(nowMs), activeDrains, offlineMax);
+    }
+
+    private (Reading Reading, IReadOnlyList<DrainItem>? ActiveDrains) CaptureActive(Game game, Dictionary<Currency, double> currencyRatesPerHour)
+    {
+        var action = game.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted);
+        if (action == null) return (new("idle"), null);
+        var skill = action.Entity.DisplayName.Text;
+        TrackerComponent? tracker = action.Entity switch
+        {
+            CombatEntity combat => combat.Tracker,
+            ITrackedEntity entity => entity.Tracker,
+            _ => null
+        };
+        if (tracker == null) return (new("unsupported", skill), null);
+        if (tracker.IsPaused) return (new("paused", skill), null);
+        if (tracker.ActionDescription == null || tracker.Periods.Count == 0) return (new("waiting", skill), null);
+
+        var bankWindow = SelectWindow(tracker, isExperience: false, _settings.UseAutoLongestWindow);
+        var xpWindow = SelectWindow(tracker, isExperience: true, _settings.UseAutoLongestWindow);
+        if (bankWindow == null && xpWindow == null) return (new("waiting", skill), null);
+
+        var bankEst = bankWindow is { } bw ? new Estimate(bw.DurationSec) : new Estimate(0);
+        if (bankWindow is { } b)
+        {
+            var inventory = tracker.TrackedInventories.FirstOrDefault();
+            var wallet = tracker.TrackedWallets.FirstOrDefault();
+            if (inventory != null)
+                foreach (var (item, samples) in b.Period.Items)
+                {
+                    double net = Sum(samples, b.Start, b.End);
+                    if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), inventory.GetQuantity(item), net);
+                }
+            if (wallet != null)
+                foreach (var (currency, samples) in b.Period.Currencies)
+                {
+                    double net = Sum(samples, b.Start, b.End);
+                    if (b.DurationSec > 0 && net != 0)
+                        currencyRatesPerHour[currency] = net * 3600.0 / b.DurationSec;
+                    if (net < 0) bankEst.Spend(currency.DisplayName.Text, wallet.GetQuantity(currency), net);
+                }
+            foreach (var (item, samples) in b.Period.Equipables)
+            {
+                double net = Sum(samples, b.Start, b.End);
+                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net);
+            }
+        }
+
+        var xpEst = xpWindow is { } xw ? new Estimate(xw.DurationSec) : new Estimate(0);
+        if (xpWindow is { } x)
+        {
+            foreach (var xp in tracker.TrackedExperience)
+            {
+                double gain = x.Period.Experience.TryGetValue(xp, out var samples) ? Sum(samples, x.Start, x.End) : 0;
+                xpEst.Train(xp.Entity.DisplayName.Text, xp.Level, xp.IsAtLevelCap, xp.XpToNextLevel, gain);
+            }
+        }
+
+        var br = bankEst.Result(skill);
+        var xr = xpEst.Result(skill);
+        return (br with
+        {
+            LevelSkill = xr.LevelSkill,
+            Target = xr.Target,
+            LevelSeconds = xr.LevelSeconds
+        }, bankEst.Drains(4));
+    }
+
+    private readonly record struct SampleWindow(IReadOnlyTrackerPeriod Period, int Start, int End, double DurationSec);
+
+    private static SampleWindow? SelectWindow(TrackerComponent tracker, bool isExperience, bool useAutoLongest)
+    {
+        var desc = tracker.ActionDescription;
+        if (desc == null || tracker.Periods.Count == 0) return null;
+        int selected = Math.Clamp(tracker.SelectedPeriodIndex, 0, tracker.Periods.Count - 1);
+
+        SampleWindow? TryPeriod(int idx)
+        {
+            var period = tracker.Periods[idx];
+            int recorded = isExperience ? period.Experience.RecordedCount : period.Items.RecordedCount;
+            if (recorded <= 0) return null;
+            var (start, end) = tracker.GetSampleRangeForDescription(desc, period);
+            if (start < 0 || end <= start || end > period.SampleCount) return null;
+            int minRecordedStart = Math.Max(0, period.SampleCount - recorded);
+            if (start < minRecordedStart) start = minRecordedStart;
+            if (end <= start) return null;
+            double durationSec = (end - start) * period.SamplePeriod / 1000.0;
+            if (durationSec <= 0) return null;
+            return new SampleWindow(period, start, end, durationSec);
+        }
+
+        if (useAutoLongest)
+        {
+            for (int i = tracker.Periods.Count - 1; i >= selected; i--)
+            {
+                var w = TryPeriod(i);
+                if (w is { } ok && (ok.End - ok.Start) >= MinStableBuckets)
+                    return ok;
+            }
+        }
+        if (TryPeriod(selected) is { } sel) return sel;
+        for (int i = selected - 1; i >= 0; i--)
+        {
+            if (TryPeriod(i) is { } fallback) return fallback;
+        }
+        return null;
+    }
+
+    private static AstrologyReading? CaptureAstrology(Game game)
+    {
+        var astro = game.ActionManager.ActiveActions.OfType<AstrologyActionComponent>().FirstOrDefault(a => a.IsStarted);
+        var studied = astro?.StudiedConstellation;
+        if (studied == null) return null;
+        var data = studied.Constellation;
+        return Calculators.Astrology(
+            constellation: data.DisplayName.Text,
+            knowledge: studied.Knowledge,
+            unlockThresholds: data.MinorNodeUnlockKnowledge,
+            knowledgePerAction: studied.Stats.Knowledge.Value,
+            intervalMs: studied.Stats.Interval.Value,
+            unlockedMinor: studied.MinorNodeUnlockCount,
+            availableMinor: studied.AvailableMinorNodeCount,
+            totalMinor: data.MinorNodes.Count,
+            unlockedMajor: studied.MajorNodeUnlockCount,
+            availableMajor: studied.AvailableMajorNodeCount,
+            totalMajor: data.MajorNodes.Count);
+    }
+
+    private static void CaptureFarmingAndWine(Game game, out FarmingReading? farmingReading, out WineReading? wineReading)
+    {
+        farmingReading = null;
+        wineReading = null;
+        var farming = game.PassiveActionManager.PassiveActions.OfType<FarmingPassiveComponent>().FirstOrDefault();
+        if (farming == null) return;
+
+        var wineUsage = farming.GetWineUsageEstimate();
+        if (wineUsage.Count > 0)
+        {
+            wineReading = Calculators.Wine(wineUsage.Select(kv => (
+                kv.Key.DisplayName.GetPluralText(1),
+                farming.Inventory.GetQuantity(kv.Key),
+                kv.Value
+            )));
+        }
+
+        int readyCount = 0;
+        double? nextManualSec = null;
+        string nextManualCrop = "";
+        double? nextAnySec = null;
+        string nextAnyCrop = "";
+        bool hasPurchased = false;
+
+        foreach (var plot in farming.ActivePlots.Values)
+        {
+            if (!plot.IsPurchased) continue;
+            hasPurchased = true;
+            if (plot.CanHarvest)
+            {
+                readyCount++;
+                continue;
+            }
+            var timer = plot.State.Timer;
+            if (timer is { IsRunning: true })
+            {
+                double remSec = Math.Max(0, timer.TicksLeft * Constants.TickInterval / 1000.0);
+                string crop = plot.PlantedRecipe?.Recipe.DisplayName.Text ?? "";
+                if (!plot.AutoHarvest && (nextManualSec == null || remSec < nextManualSec.Value))
+                {
+                    nextManualSec = remSec;
+                    nextManualCrop = crop;
+                }
+                if (nextAnySec == null || remSec < nextAnySec.Value)
+                {
+                    nextAnySec = remSec;
+                    nextAnyCrop = crop;
+                }
+            }
+        }
+
+        if (hasPurchased)
+        {
+            double? nextSec = nextManualSec ?? nextAnySec;
+            string nextCrop = nextManualSec != null ? nextManualCrop : nextAnyCrop;
+            farmingReading = new FarmingReading(
+                Attention: farming.RequiresAttention || readyCount > 0,
+                ReadyCount: readyCount,
+                NextSeconds: nextSec,
+                NextCrop: nextCrop);
+        }
+    }
+
+    private static void CaptureRanchingAndMoney(
+        Game game,
+        Dictionary<Currency, double> activeCurrencyPerHour,
+        out RanchingReading? ranchingReading,
+        out MoneyReading? moneyReading)
+    {
+        ranchingReading = null;
+        moneyReading = null;
+        var ranching = game.PassiveActionManager.PassiveActions.OfType<RanchingPassiveComponent>().FirstOrDefault();
+        if (ranching == null) return;
+
+        bool hasEnclosure = false;
+        int lowMaintCount = 0;
+        double? minMaint = null;
+        int hungryCount = 0;
+        int sickCount = 0;
+        int autoBuyCount = 0;
+
+        double feedIntervalHours = (ranching.Stats?.FoodConsumptionInterval.Value ?? ranching.BaseFoodConsumptionCooldown) / 3600000.0;
+        var foodPerHour = new Dictionary<Item, double>();
+        var spendPerHour = new Dictionary<Currency, double>();
+        var nextRebuySecByCurrency = new Dictionary<Currency, double>();
+        var nextRebuyCostByCurrency = new Dictionary<Currency, double>();
+        double totalReplacementCostPerHour = 0;
+        double? globalNextRebuySec = null;
+        double? globalNextRebuyCost = null;
+
+        foreach (var land in ranching.ActiveLand.Values)
+        {
+            if (!land.IsPurchased || land.ActiveEnclosure == null) continue;
+            hasEnclosure = true;
+            var enc = land.ActiveEnclosure;
+            if (enc.ActiveAnimals.Count > 0)
+            {
+                if (minMaint == null || enc.Maintenance < minMaint.Value)
+                    minMaint = enc.Maintenance;
+                if (enc.Maintenance <= 0.75) lowMaintCount++;
+                if (enc.AvgHunger <= 0.75) hungryCount++;
+            }
+
+            foreach (var animal in enc.ActiveAnimals)
+            {
+                if (animal.IsSick) sickCount++;
+
+                if (feedIntervalHours > 0)
+                {
+                    double preserve = Math.Clamp(animal.Stats.FoodPreservationChance.Total.Value, 0.0, 1.0);
+                    // What the game takes at each feeding. Stats.Eats has modifiers that the feeding leaves out.
+                    foreach (var iq in animal.Recipe.Eats)
+                    {
+                        if (iq.Quantity <= 0) continue;
+                        double rate = iq.Quantity * (1.0 - preserve) / feedIntervalHours;
+                        foodPerHour[iq.Item] = foodPerHour.GetValueOrDefault(iq.Item) + rate;
+                    }
+                }
+
+                if (enc.AutoBuyAnimals.Contains(animal.Recipe))
+                {
+                    autoBuyCount++;
+                    double lifespanHours = animal.Stats.Interval.Value / 3600000.0;
+                    double remainingSec = Math.Max(0, animal.LifespanTicks * 60.0);
+                    if (enc.DummyActiveAnimals.TryGetValue(animal.Recipe, out var dummy) && lifespanHours > 0)
+                    {
+                        foreach (var node in dummy.Stats.CurrencyCost.Values)
+                        {
+                            var cq = node.Value;
+                            if (cq.Quantity <= 0) continue;
+                            double rate = cq.Quantity / lifespanHours;
+                            spendPerHour[cq.Currency] = spendPerHour.GetValueOrDefault(cq.Currency) + rate;
+                            totalReplacementCostPerHour += rate;
+
+                            if (!nextRebuySecByCurrency.TryGetValue(cq.Currency, out var prevSec) || remainingSec < prevSec)
+                            {
+                                nextRebuySecByCurrency[cq.Currency] = remainingSec;
+                                nextRebuyCostByCurrency[cq.Currency] = cq.Quantity;
+                            }
+                            if (globalNextRebuySec == null || remainingSec < globalNextRebuySec.Value)
+                            {
+                                globalNextRebuySec = remainingSec;
+                                globalNextRebuyCost = cq.Quantity;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!hasEnclosure) return;
+
+        var food = Calculators.RanchingFood(foodPerHour.Select(kv => (
+            kv.Key.DisplayName.GetPluralText(1),
+            ranching.Inventory.GetQuantity(kv.Key),
+            kv.Value
+        )));
+
+        ranchingReading = new RanchingReading(
+            Attention: ranching.RequiresAttention || sickCount > 0,
+            PetsNeeded: ranching.AnimalsWantingPets,
+            LowMaintenanceCount: lowMaintCount,
+            MinMaintenance: minMaint,
+            HungryCount: hungryCount,
+            SickCount: sickCount,
+            FoodItem: food.Item,
+            FoodSeconds: food.Seconds,
+            FoodStock: food.Stock,
+            FoodPerHour: food.PerHour,
+            AutoBuyCount: autoBuyCount,
+            ReplacementCostPerHour: totalReplacementCostPerHour,
+            NextRebuySeconds: globalNextRebuySec,
+            NextRebuyCost: globalNextRebuyCost);
+
+        if (spendPerHour.Count > 0)
+        {
+            moneyReading = Calculators.Money(spendPerHour.Select(kv =>
+            {
+                double balance = ranching.Wallet.GetQuantity(kv.Key);
+                double income = activeCurrencyPerHour.GetValueOrDefault(kv.Key, 0.0);
+                double? nextSec = nextRebuySecByCurrency.TryGetValue(kv.Key, out var s) ? s : null;
+                double? nextCost = nextRebuyCostByCurrency.TryGetValue(kv.Key, out var c) ? c : null;
+                return (kv.Key.DisplayName.Text, balance, income, kv.Value, nextSec, nextCost);
+            }));
+        }
+    }
+
+    private static double Sum<T>(IReadOnlySampleList<T> samples, int start, int end) where T : struct, System.Numerics.INumber<T>
+    {
+        double total = 0;
+        for (int i = start; i < end; i++) total += double.CreateChecked(samples[i]);
+        return total;
+    }
+}

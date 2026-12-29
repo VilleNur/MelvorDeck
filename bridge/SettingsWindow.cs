@@ -1,0 +1,240 @@
+using Godot;
+using MelvorModLoader;
+
+namespace MelvorDeck;
+
+internal sealed class SettingsWindow
+{
+    private readonly ModContext _ctx;
+    private readonly ModSettings _settings;
+    private readonly string _settingsPath;
+    private readonly Action _sendTestBanner;
+    private readonly Action _onChanged;
+
+    private CanvasLayer? _layer;
+    private Label? _statusLabel;
+    private readonly List<Action> _refreshControls = new();
+
+    public bool IsOpen => _layer != null && GodotObject.IsInstanceValid(_layer) && _layer.Visible;
+
+    public SettingsWindow(ModContext ctx, ModSettings settings, string settingsPath, Action sendTestBanner, Action onChanged)
+    {
+        _ctx = ctx;
+        _settings = settings;
+        _settingsPath = settingsPath;
+        _sendTestBanner = sendTestBanner;
+        _onChanged = onChanged;
+    }
+
+    public void Toggle()
+    {
+        if (_layer == null || !GodotObject.IsInstanceValid(_layer))
+            Build();
+        if (_layer == null) return;
+        _layer.Visible = !_layer.Visible;
+        if (_layer.Visible)
+            RefreshAllControls();
+    }
+
+    public void UpdateLiveStatus(string text)
+    {
+        if (_statusLabel != null && GodotObject.IsInstanceValid(_statusLabel) && IsOpen)
+            _statusLabel.Text = text;
+    }
+
+    private void Save()
+    {
+        _settings.Save(_settingsPath);
+        _onChanged();
+    }
+
+    private void RefreshAllControls()
+    {
+        foreach (var refresh in _refreshControls) refresh();
+    }
+
+    private void Build()
+    {
+        _refreshControls.Clear();
+        _layer = new CanvasLayer { Layer = 112, Visible = false };
+
+        var center = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _layer.AddChild(center);
+
+        var panel = new PanelContainer { CustomMinimumSize = new Vector2(430, 0) };
+        var frame = new StyleBoxFlat
+        {
+            BgColor = new Color(0.063f, 0.094f, 0.145f, 0.97f),
+            BorderColor = new Color(1.0f, 0.8f, 0.45f, 0.85f)
+        };
+        frame.SetBorderWidthAll(2);
+        frame.SetCornerRadiusAll(10);
+        frame.SetContentMarginAll(18);
+        panel.AddThemeStyleboxOverride("panel", frame);
+        center.AddChild(panel);
+
+        var col = new VBoxContainer();
+        col.AddThemeConstantOverride("separation", 10);
+        panel.AddChild(col);
+
+        var title = new Label { Text = "MELVORDECK — OPENDECK BRIDGE" };
+        title.AddThemeFontSizeOverride("font_size", 18);
+        title.AddThemeColorOverride("font_color", new Color(1.0f, 0.8f, 0.45f));
+        col.AddChild(title);
+
+        var subtitle = new Label
+        {
+            Text = "Strictly read-only bridge to OpenDeck. Configure views, warning thresholds, and alert filters per key or dial inside OpenDeck.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        subtitle.AddThemeFontSizeOverride("font_size", 12);
+        subtitle.AddThemeColorOverride("font_color", new Color(0.66f, 0.75f, 0.84f));
+        col.AddChild(subtitle);
+
+        _statusLabel = new Label
+        {
+            Text = "Status: Waiting for next reading...",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
+        _statusLabel.AddThemeColorOverride("font_color", new Color(0.41f, 0.92f, 0.78f));
+        col.AddChild(_statusLabel);
+
+        col.AddChild(new HSeparator());
+
+        AddToggleRow(
+            col,
+            "Live OpenDeck export",
+            "Pause or resume writing live readings for OpenDeck.",
+            () => _settings.Enabled,
+            v => { _settings.Enabled = v; Save(); });
+
+        AddCycleRow(
+            col,
+            "Tracker smoothing",
+            "Auto Longest uses longer history to stop food/rune jumps; In-Game Period matches your selected tracker tab.",
+            () => _settings.UseAutoLongestWindow ? "Auto Longest" : "In-Game Period",
+            () => { _settings.SmoothingMode = _settings.UseAutoLongestWindow ? "selected" : "auto"; Save(); });
+
+        AddCycleRow(
+            col,
+            "Export interval",
+            "How often the bridge writes an updated snapshot (1s, 2s, or 3s).",
+            () => $"{_settings.ClampedIntervalMs / 1000}s",
+            () =>
+            {
+                _settings.IntervalMs = _settings.ClampedIntervalMs switch
+                {
+                    1000 => 2000,
+                    2000 => 3000,
+                    _ => 1000
+                };
+                Save();
+            });
+
+        col.AddChild(new HSeparator());
+
+        var footer = new HBoxContainer();
+        footer.AddThemeConstantOverride("separation", 8);
+        col.AddChild(footer);
+
+        var testBtn = MakeActionButton("Test Banner");
+        testBtn.TooltipText = "Sends a harmless TEST ALERT banner to verify your OpenDeck key/dial.";
+        testBtn.Pressed += () =>
+        {
+            _sendTestBanner();
+            UpdateLiveStatus("Sent TEST ALERT! banner to OpenDeck.");
+        };
+        footer.AddChild(testBtn);
+
+        var resetBtn = MakeActionButton("Reset Defaults");
+        resetBtn.Pressed += () =>
+        {
+            _settings.ResetDefaults();
+            Save();
+            RefreshAllControls();
+            UpdateLiveStatus("Bridge settings reset to defaults.");
+        };
+        footer.AddChild(resetBtn);
+
+        var spacer = new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        footer.AddChild(spacer);
+
+        var closeBtn = MakeActionButton("Close");
+        closeBtn.Pressed += () => { if (_layer != null) _layer.Visible = false; };
+        footer.AddChild(closeBtn);
+
+        _ctx.Tree.Root.AddChild(_layer);
+    }
+
+    private void AddToggleRow(VBoxContainer parent, string text, string tooltip, Func<bool> get, Action<bool> set)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        var lbl = new Label { Text = text, TooltipText = tooltip, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        lbl.AddThemeFontSizeOverride("font_size", 13);
+        row.AddChild(lbl);
+
+        var btn = new Button { ToggleMode = true, TooltipText = tooltip, CustomMinimumSize = new Vector2(100, 30) };
+        void Sync()
+        {
+            bool on = get();
+            btn.SetPressedNoSignal(on);
+            btn.Text = on ? "ON" : "OFF";
+            StyleButton(btn, on);
+        }
+        btn.Toggled += pressed => { set(pressed); Sync(); };
+        Sync();
+        _refreshControls.Add(Sync);
+        row.AddChild(btn);
+        parent.AddChild(row);
+    }
+
+    private void AddCycleRow(VBoxContainer parent, string text, string tooltip, Func<string> getLabel, Action cycle)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        var lbl = new Label { Text = text, TooltipText = tooltip, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        lbl.AddThemeFontSizeOverride("font_size", 13);
+        row.AddChild(lbl);
+
+        var btn = new Button { TooltipText = tooltip, CustomMinimumSize = new Vector2(132, 30) };
+        void Sync()
+        {
+            btn.Text = getLabel();
+            StyleButton(btn, true);
+        }
+        btn.Pressed += () => { cycle(); Sync(); };
+        Sync();
+        _refreshControls.Add(Sync);
+        row.AddChild(btn);
+        parent.AddChild(row);
+    }
+
+    private static Button MakeActionButton(string text)
+    {
+        var btn = new Button { Text = text, CustomMinimumSize = new Vector2(0, 30) };
+        StyleButton(btn, false);
+        return btn;
+    }
+
+    private static void StyleButton(Button btn, bool active)
+    {
+        static StyleBoxFlat Box(Color bg, Color border)
+        {
+            var b = new StyleBoxFlat { BgColor = bg, BorderColor = border };
+            b.SetBorderWidthAll(1);
+            b.SetCornerRadiusAll(5);
+            b.SetContentMarginAll(5);
+            return b;
+        }
+        var normalBg = active ? new Color(0.13f, 0.32f, 0.28f) : new Color(0.15f, 0.19f, 0.27f);
+        var hoverBg = active ? new Color(0.17f, 0.40f, 0.35f) : new Color(0.20f, 0.26f, 0.36f);
+        var pressBg = active ? new Color(0.10f, 0.25f, 0.22f) : new Color(0.11f, 0.15f, 0.22f);
+        var border = active ? new Color(0.41f, 0.92f, 0.78f, 0.85f) : new Color(0.40f, 0.50f, 0.64f, 0.75f);
+        btn.AddThemeStyleboxOverride("normal", Box(normalBg, border));
+        btn.AddThemeStyleboxOverride("hover", Box(hoverBg, border));
+        btn.AddThemeStyleboxOverride("pressed", Box(pressBg, border));
+    }
+}

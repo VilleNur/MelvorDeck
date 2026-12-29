@@ -1,0 +1,51 @@
+{
+  "Name": "Melvor Idle 2 Monitor",
+  "Description": "Unified Melvor Idle 2 OpenDeck key & dial: customizable 2–4 row sticky Overview, multi-ingredient timers, blinking urgent border alerts on all views, and pulsing drop/milestone banners.",
+  "Author": "Ville",
+  "Version": "0.9.0",
+  "CodePaths": {
+    "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
+  },
+  "CodePathLin": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2",
+  "Icon": "icons/plugin",
+  "CategoryIcon": "icons/plugin",
+  "Category": "Melvor Idle 2 Monitor",
+  "SDKVersion": 2,
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.0"
+  },
+  "Actions": [
+    {
+      "UUID": "dev.deckplugins.melvor2.monitor",
+      "Name": "Unified Monitor",
+      "Icon": "icons/plugin",
+      "Tooltip": "Key: tap to clear banner or cycle views, hold 0.5 s for Primary view. Dial: turn to flip views, tap strip to clear/next, press knob for Primary view.",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "icons/plugin",
+          "ShowTitle": false
+        }
+      ],
+      "Encoder": {
+        "layout": "layouts/melvor-strip.json",
+        "TriggerDescription": {
+          "Rotate": "Change view",
+          "Push": "Primary view / Clear banners",
+          "Touch": "Next view / Clear banner",
+          "LongTouch": "Primary view / Clear banners"
+        }
+      },
+      "PropertyInspectorPath": "pi/monitor.html"
+    }
+  ]
+}

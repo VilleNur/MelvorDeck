@@ -1,0 +1,56 @@
+# MelvorDeck: rebuilding and decisions
+
+**Goal:** Melvor Idle 2 on the Stream Deck, without ever changing the game or its saves.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Mod loader and our mod | the game's Steam folder: `override.cfg`, `data_MelvorModLoader_linuxbsd_x86_64`, `mods/MelvorDeck` |
+| Save backup script (`safeguards/guard.py`), set in Steam's launch options as `<path> %command%` | `~/.local/share/melvordeck/guard.py` |
+| Save backups (30) | `~/.local/state/melvordeck/backups` |
+| Last readings, for the timers while the game is closed | `~/.local/state/melvordeck/last-reading.json` |
+| Plugin | `~/.config/opendeck/plugins/dev.deckplugins.melvor2.sdPlugin` |
+
+## Updating
+
+- **Our mod or plugin:** `./install.sh` with the game closed.
+- **After a game update:** nothing, if the key still works. If not, `MelvorModLoader.log` in the game's folder says what failed; `./build.sh` checks the mod against the new game.
+- **The loader:** it publishes no Linux builds, so build one from its source with its `Dev/package-linux.sh "<game folder>" <output.zip>`, then `./install.sh --loader <output.zip>`.
+- **The game doesn't start:** move `override.cfg` out of the game's folder. That is the game without mods.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| Own project, not part of `opendeck-plugins` | It has a C# half that needs the game and somebody else's loader. `opendeck-plugins` is public and builds on its own |
+| Uses `../opendeck-plugins/sdk` | One copy to keep |
+| The mod loader is never changed or included | Another developer's project, whose licence doesn't allow passing it on |
+| .NET SDK from the system, `dotnet-sdk-10.0` | The game and loader use .NET 10; plain `dotnet-sdk` is 11 |
+| No fingerprints of the game's files, no separate copy of the game, no lockout after a crash (0.8) | They guarded saves the mod never writes to. Every game update turned the mod off with no working way to turn it on again, and Steam's Stop button could too. The loader is made for the game's folder and changes none of its files |
+| The save backup stays, and only warns when it fails | The loader is other people's code in the game, and Melvor is in alpha. A failed copy is no reason not to play |
+| The script is still called `guard.py` in the same place | Steam's launch options already point to it |
+| With the game closed the timers go on, unmarked, and without warnings or sounds (0.9) | The point is to know when the game needs attention again. Asked for this way: urgent things only while the game is open |
+| The plugin keeps the last readings, not the mod | The mod's file is gone when the game closes, and the plugin also sees a crash |
+| Closed timers stop at the game's own limit (`offlineMax`) | The game makes no progress after it |
+| Banners are known by number and time | Numbers start again with every game start |
+| Food use comes from the recipe (`Recipe.Eats`) | The game's feeding uses that, not the modified value in `Stats` |
+| Bank full and failed purchases come from the event log's moves too | The game joins repeats to the old entry, so a second one was missed |
+
+## What went wrong before
+
+- Snapshots written just after the plugin read the clock counted as from the future: the key flashed "Offline".
+- Dismissed banners came back after a page switch, and alarms sounded again with each small change in the estimate.
+- Sounds left zombie processes, and a waiting banner made the plugin wake 100 times a second.
+- An emptied number in the settings was saved as 0, which turned that warning off.
+- The old launch script passed its strict file permissions (umask) on to the game.
+
+## Testing
+
+`./build.sh` runs everything but the pictures. For those, with fakedeck from `opendeck-plugins` (`cargo build --release` in `tools/fakedeck`):
+
+```bash
+d=$(mktemp -d); mkdir "$d/out"; python3 tests/feed.py "$d" 8 & XDG_STATE_HOME=$d XDG_RUNTIME_DIR=$d ../opendeck-plugins/target/release/fakedeck build/dev.deckplugins.melvor2.sdPlugin tests/monitor.script "$d/out"; echo "$d/out"
+```
+
+Look for: two to four rows that don't touch, the banner on the key and the dial, the banner gone after the tap and still gone after waking, and the timers still there at the end, when the feed has stopped. `XDG_STATE_HOME` keeps the made-up readings out of your own.

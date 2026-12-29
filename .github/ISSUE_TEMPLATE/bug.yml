@@ -1,0 +1,28 @@
+name: Bug report
+description: Something doesn't work as the README says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Leave out your user name and other private details**, also from logs and pictures. Never post your saves.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: What was on the key, what were you doing in the game, and does it happen every time?
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: Game, Melvor Mod Loader, MelvorDeck, OpenDeck, distribution
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Logs
+      description: "`MelvorModLoader.log` from the game's folder, and the last lines of `~/.local/share/opendeck/logs/plugins/dev.deckplugins.melvor2.sdPlugin.log`, without anything private."
+      render: text

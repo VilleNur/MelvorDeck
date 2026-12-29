@@ -1,0 +1,14 @@
+/target/
+/build/
+/bridge/bin/
+/bridge/obj/
+/tests/bin/
+/tests/obj/
+__pycache__/
+.dotnet-cli/
+# The game and the mod loader belong to others and are never included
+*.dll
+*.zip
+# Notes about one person's own computer
+/PRIVATE.md
+/.git-private-history/

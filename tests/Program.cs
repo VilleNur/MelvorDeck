@@ -1,0 +1,115 @@
+using MelvorDeck;
+using System.Text.Json;
+
+void Check(bool ok, string why)
+{
+    if (!ok) throw new Exception(why);
+    Console.WriteLine("OK  " + why);
+}
+
+var rates = new Estimate(60);
+rates.Spend("Copper", 1200, -30);
+rates.Spend("Coal", 422, -20);
+rates.Spend("Bars", 10, 10);
+rates.Spend("Gold", 30000, -40);
+rates.Train("Smithing", 68, false, 3750, 100);
+var expected = new Reading("active", "Smithing", "Coal", 1266, "Smithing", 69, 2250);
+Check(rates.Result("Smithing") == expected, "limiting input and next level");
+var multiDrains = rates.Drains(4)!;
+Check(multiDrains.Count == 3 && multiDrains[0].Name == "Coal" && multiDrains[1].Name == "Copper" && multiDrains[2].Name == "Gold", "multiple active drains sorted soonest-first");
+rates.Train("Defence", 70, false, 20, 10);
+Check(rates.Result("Combat").LevelSeconds == 120 && rates.Result("Combat").Target == 71, "first level among multiple XP gains");
+rates.Spend("Arrows", 0, -1);
+Check(rates.Result("Combat").Seconds == 0, "depleted");
+var none = new Estimate(30);
+none.Spend("Unchanged", 1, 0);
+none.Train("Fishing", 120, true, 0, 0);
+Check(none.Result("Fishing") is { Seconds: null, Target: 0, LevelSeconds: null }, "no loss and level cap");
+var missing = new Estimate(0);
+missing.Spend("Ore", 20, -1);
+missing.Train("Mining", 1, false, 1, 1);
+Check(missing.Result("Mining") is { Seconds: null, LevelSeconds: null }, "no sample duration");
+
+// Wine depletion tests
+var wine = Calculators.Wine([("Table Wine", 100, 50.0), ("Fine Wine", 10, 20.0)]);
+Check(wine is { Item: "Fine Wine", Seconds: 43200, Stock: 10, PerDay: 20.0 }, "soonest wine depletion");
+Check(Calculators.Wine([("Unused", 100, 0.0)]) is null, "zero wine usage ignored");
+
+// Ranching food tests
+var food = Calculators.RanchingFood([("Wheat", 240, 10.0), ("Hay", 36, 12.0)]);
+Check(food is { Item: "Hay", Seconds: 10800, Stock: 36, PerHour: 12.0 }, "soonest ranching food depletion");
+
+// Money net-spend tests
+var netDrain = Calculators.Money([("GP", 100000, 5000, 15000, 7200, 25000)]);
+Check(netDrain is { Currency: "GP", NetPerHour: -10000, Seconds: 36000 }, "net GP drain with income offset");
+var netGain = Calculators.Money([("GP", 100000, 25000, 15000, 7200, 25000)]);
+Check(netGain is { Currency: "GP", NetPerHour: 10000, Seconds: null }, "net GP gain when income covers auto-buy");
+var immediateShortfall = Calculators.Money([("GP", 5000, 1000, 2000, 1800, 10000)]);
+Check(immediateShortfall is { Seconds: 1800 }, "shortfall before next animal rebuy caps ETA");
+
+// Astrology max-points calculation tests
+var astro = Calculators.Astrology("Deedree", 1000, [500, 1500, 3000], 10, 2000, 1, 1, 3, 0, 0, 1);
+Check(astro is { MaxKnowledge: 3000, MaxSeconds: 400, NextNodeSeconds: 100, IsMaxed: false, TotalNodes: 4 }, "astrology time to max and next node");
+var astroMax = Calculators.Astrology("Deedree", 3200, [500, 1500, 3000], 10, 2000, 2, 3, 3, 0, 1, 1);
+Check(astroMax is { IsMaxed: true, MaxSeconds: 0, NextNodeSeconds: null, UnlockableNodes: 2 }, "astrology maxed constellation");
+
+// Notice queue dedupe & cooldown tests
+var q = new NoticeQueue();
+q.Push("new_item", "NEW ITEM!", "Bandit's Axe", "Thieving", 10_000);
+q.Push("rare_drop", "RARE DROP!", "Bandit's Axe", "Thieving", 10_100); // deduped with new_item
+q.Push("rare_drop", "RARE DROP!", "Ancient Ring", "Fishing", 10_200);
+q.Push("bank_full", "BANK FULL!", "Bank is full", "Bank", 10_300, cooldownMs: 30_000);
+q.Push("bank_full", "BANK FULL!", "Bank is full", "Bank", 15_000, cooldownMs: 30_000); // cooled down
+var snap = q.Snapshot(20_000)!;
+Check(snap.Count == 3 && snap[0].Kind == "new_item" && snap[1].Detail == "Ancient Ring" && snap[2].Kind == "bank_full", "notice dedupe and cooldown");
+
+// A lasting problem that repeats keeps one place in the list and gets a new number, so it shows again.
+var full = new NoticeQueue();
+full.Push("pet", "PET FOUND!", "Finn", "", 1_000);
+for (int i = 0; i < 20; i++) full.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 2_000 + i * 600_000L, 600_000, replace: true);
+var kept = full.Snapshot(2_000)!;
+Check(kept.Count == 2 && kept[0].Kind == "pet" && kept[1].Id == 21, "repeated bank full doesn't push out a pet");
+
+var twice = new Estimate(60);
+twice.Spend("Dough", 100, -10);
+twice.Spend("Dough", 50, -10);
+Check(twice.Drains(4) is { Count: 1 } one && one[0].Seconds == 300, "same name twice keeps the soonest");
+
+// Arguments: a folder for test files, and to check the built mod: the game's data folder, the loader and the mod.
+if (args.Length is not (1 or 4) || !OperatingSystem.IsLinux()) throw new Exception("arguments: <test folder> [<game data> <loader> <mod>]");
+if (args.Length == 4) GameApi.Check(args[1], args[2], args[3]);
+var dir = args[0];
+Directory.CreateDirectory(dir);
+Snapshot.Publish(dir, new Reading("idle"));
+var payload = new Payload(
+    expected,
+    wine,
+    new FarmingReading(true, 2, 900, "Carrot"),
+    new RanchingReading(true, 3, 1, 0.72, 0, 0, "Hay", 10800, 36, 12, 4, 15000, 7200, 25000),
+    netDrain,
+    astro,
+    snap,
+    multiDrains,
+    86400);
+Snapshot.Publish(dir, payload);
+var file = Path.Combine(dir, "melvor-deck-v1.json");
+Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "user-private file");
+var bytes = File.ReadAllBytes(file);
+Check(bytes.Length < 4096, $"compact payload ({bytes.Length} bytes)");
+using var document = JsonDocument.Parse(bytes);
+Check(document.RootElement.GetProperty("reading").Deserialize<Reading>() == expected, "backwards-compatible reading block");
+Check(document.RootElement.GetProperty("astrology").GetProperty("MaxSeconds").GetDouble() == 400, "astrology block serialized");
+Check(document.RootElement.GetProperty("notices").GetArrayLength() == 3, "notices array serialized");
+Check(document.RootElement.GetProperty("activeDrains").GetArrayLength() == 3 && document.RootElement.GetProperty("activeDrains")[0].GetProperty("Name").GetString() == "Coal", "activeDrains array serialized");
+Check(document.RootElement.GetProperty("offlineMax").GetDouble() == 86400, "offline limit serialized");
+
+// ModSettings round-trip & defaults
+var settingsFile = Path.Combine(dir, "settings.json");
+var s1 = ModSettings.Load(settingsFile);
+Check(s1.Enabled && s1.UseAutoLongestWindow && s1.ClampedIntervalMs == 1000, "default mod settings");
+s1.Enabled = false;
+s1.SmoothingMode = "selected";
+s1.IntervalMs = 2000;
+s1.Save(settingsFile);
+var s2 = ModSettings.Load(settingsFile);
+Check(!s2.Enabled && !s2.UseAutoLongestWindow && s2.ClampedIntervalMs == 2000, "mod settings save/load round-trip");

@@ -1,0 +1,50 @@
+# Tests the plugin, its settings page and the scripts on every push. The mod isn't built here:
+# that needs the game and the mod loader, which are not in this repository.
+# It only reads the repository and has no secrets.
+name: Checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: MelvorDeck
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: MelvorDeck
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: VilleNur/Ville-opendeck-plugins
+          path: opendeck-plugins
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy shellcheck
+          rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.101.0
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Plugin tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+      - name: Settings page
+        if: ${{ !cancelled() }}
+        run: node tests/settings_page.js dev.deckplugins.melvor2.sdPlugin/pi/monitor.html
+      - name: Save backups
+        if: ${{ !cancelled() }}
+        run: python3 -B safeguards/test_guard.py
+      - name: Shell scripts
+        if: ${{ !cancelled() }}
+        run: shellcheck --severity=warning build.sh install.sh tests/install_test.sh

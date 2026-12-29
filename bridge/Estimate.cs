@@ -1,0 +1,359 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace MelvorDeck;
+
+internal record Reading(
+    string State,
+    string Skill = "",
+    string Resource = "",
+    double? Seconds = null,
+    string LevelSkill = "",
+    int? Target = null,
+    double? LevelSeconds = null);
+
+internal record WineReading(
+    string Item,
+    double? Seconds,
+    int Stock,
+    double PerDay);
+
+internal record FarmingReading(
+    bool Attention,
+    int ReadyCount,
+    double? NextSeconds = null,
+    string NextCrop = "");
+
+internal record RanchingReading(
+    bool Attention,
+    int PetsNeeded,
+    int LowMaintenanceCount,
+    double? MinMaintenance = null,
+    int HungryCount = 0,
+    int SickCount = 0,
+    string FoodItem = "",
+    double? FoodSeconds = null,
+    int FoodStock = 0,
+    double FoodPerHour = 0,
+    int AutoBuyCount = 0,
+    double ReplacementCostPerHour = 0,
+    double? NextRebuySeconds = null,
+    double? NextRebuyCost = null);
+
+internal record MoneyReading(
+    string Currency,
+    double Balance,
+    double IncomePerHour,
+    double SpendPerHour,
+    double NetPerHour,
+    double? Seconds = null);
+
+internal record AstrologyReading(
+    string Constellation,
+    double Knowledge,
+    double MaxKnowledge,
+    double? MaxSeconds,
+    double? NextNodeSeconds,
+    int UnlockedNodes,
+    int AvailableNodes,
+    int TotalNodes,
+    int UnlockableNodes,
+    bool IsMaxed);
+
+internal record NoticeReading(
+    long Id,
+    string Kind,
+    string Title,
+    string Detail,
+    string Skill,
+    long At,
+    double? Chance = null);
+
+internal record DrainItem(
+    string Name,
+    double Seconds);
+
+internal record Payload(
+    Reading Reading,
+    WineReading? Wine = null,
+    FarmingReading? Farming = null,
+    RanchingReading? Ranching = null,
+    MoneyReading? Money = null,
+    AstrologyReading? Astrology = null,
+    IReadOnlyList<NoticeReading>? Notices = null,
+    IReadOnlyList<DrainItem>? ActiveDrains = null,
+    double? OfflineMax = null);
+
+internal sealed class Estimate(double duration)
+{
+    private string resource = "";
+    private double? seconds, levelSeconds;
+    private string skill = "";
+    private int? target;
+    private bool capped;
+    private readonly List<DrainItem> drains = new();
+
+    public void Spend(string name, double stock, double change)
+    {
+        if (change >= 0 || stock < 0 || duration <= 0) return;
+        double eta = stock * duration / -change;
+        if (!double.IsFinite(eta)) return;
+        drains.Add(new DrainItem(name, eta));
+        if (seconds <= eta) return;
+        resource = name;
+        seconds = eta;
+    }
+
+    public IReadOnlyList<DrainItem>? Drains(int max = 4)
+    {
+        if (drains.Count == 0 || max <= 0) return null;
+        return drains
+            .OrderBy(d => d.Seconds)
+            .ThenBy(d => d.Name, StringComparer.Ordinal)
+            .DistinctBy(d => d.Name) // two items may share a name: the first to run out counts
+            .Take(max)
+            .ToArray();
+    }
+
+    public void Train(string name, int level, bool atCap, double remaining, double gained)
+    {
+        if (atCap) { capped = true; return; }
+        if (target == null) { target = level + 1; skill = name; }
+        if (gained <= 0 || remaining <= 0 || duration <= 0) return;
+        double eta = remaining * duration / gained;
+        if (!double.IsFinite(eta) || levelSeconds <= eta) return;
+        target = level + 1;
+        skill = name;
+        levelSeconds = eta;
+    }
+
+    public Reading Result(string activity) => new("active", activity, resource, seconds,
+        skill, target ?? (capped ? 0 : null), levelSeconds);
+}
+
+internal static class Calculators
+{
+    public static WineReading? Wine(IEnumerable<(string Name, int Stock, double PerDay)> items)
+    {
+        WineReading? best = null;
+        foreach (var (name, stock, perDay) in items)
+        {
+            if (perDay <= 0 || !double.IsFinite(perDay)) continue;
+            int clampedStock = Math.Max(0, stock);
+            double eta = clampedStock * 86400.0 / perDay;
+            if (!double.IsFinite(eta)) continue;
+            if (best == null || eta < (best.Seconds ?? double.MaxValue))
+                best = new WineReading(name, eta, clampedStock, perDay);
+        }
+        return best;
+    }
+
+    public static (string Item, double? Seconds, int Stock, double PerHour) RanchingFood(
+        IEnumerable<(string Name, int Stock, double PerHour)> foods)
+    {
+        string bestItem = "";
+        double? bestSeconds = null;
+        int bestStock = 0;
+        double bestPerHour = 0;
+        foreach (var (name, stock, perHour) in foods)
+        {
+            if (perHour <= 0 || !double.IsFinite(perHour)) continue;
+            int clampedStock = Math.Max(0, stock);
+            double eta = clampedStock * 3600.0 / perHour;
+            if (!double.IsFinite(eta)) continue;
+            if (bestSeconds == null || eta < bestSeconds.Value)
+            {
+                bestItem = name;
+                bestSeconds = eta;
+                bestStock = clampedStock;
+                bestPerHour = perHour;
+            }
+        }
+        return (bestItem, bestSeconds, bestStock, bestPerHour);
+    }
+
+    public static MoneyReading? Money(
+        IEnumerable<(string Currency, double Balance, double IncomePerHour, double SpendPerHour, double? NextRebuySeconds, double? NextRebuyCost)> currencies)
+    {
+        MoneyReading? best = null;
+        foreach (var (currency, balance, incomePerHour, spendPerHour, nextRebuySeconds, nextRebuyCost) in currencies)
+        {
+            if (spendPerHour <= 0 || !double.IsFinite(spendPerHour)) continue;
+            double safeBalance = Math.Max(0, balance);
+            double safeIncome = double.IsFinite(incomePerHour) ? incomePerHour : 0;
+            double net = safeIncome - spendPerHour;
+            double? eta = null;
+            if (net < 0)
+            {
+                double steadyEta = safeBalance * 3600.0 / -net;
+                if (double.IsFinite(steadyEta)) eta = steadyEta;
+            }
+            if (nextRebuySeconds is >= 0 && nextRebuyCost is > 0)
+            {
+                double projectedAtRebuy = safeBalance + safeIncome * (nextRebuySeconds.Value / 3600.0);
+                if (projectedAtRebuy < nextRebuyCost.Value)
+                {
+                    eta = eta == null ? nextRebuySeconds.Value : Math.Min(eta.Value, nextRebuySeconds.Value);
+                }
+            }
+            var candidate = new MoneyReading(currency, safeBalance, safeIncome, spendPerHour, net, eta);
+            if (best == null)
+            {
+                best = candidate;
+                continue;
+            }
+            bool candDrains = candidate.Seconds.HasValue;
+            bool bestDrains = best.Seconds.HasValue;
+            if (candDrains && (!bestDrains || candidate.Seconds!.Value < best.Seconds!.Value))
+                best = candidate;
+            else if (!candDrains && !bestDrains && candidate.SpendPerHour > best.SpendPerHour)
+                best = candidate;
+        }
+        return best;
+    }
+
+    public static AstrologyReading? Astrology(
+        string constellation,
+        double knowledge,
+        IReadOnlyList<int> unlockThresholds,
+        double knowledgePerAction,
+        double intervalMs,
+        int unlockedMinor,
+        int availableMinor,
+        int totalMinor,
+        int unlockedMajor,
+        int availableMajor,
+        int totalMajor)
+    {
+        int minorTarget = Math.Min(totalMinor, unlockThresholds.Count);
+        if (minorTarget <= 0) return null;
+        double safeKnowledge = Math.Max(0, double.IsFinite(knowledge) ? knowledge : 0);
+        double maxKnowledge = unlockThresholds[minorTarget - 1];
+        bool isMaxed = safeKnowledge >= maxKnowledge;
+
+        double ratePerSec = (knowledgePerAction > 0 && intervalMs > 0 && double.IsFinite(knowledgePerAction) && double.IsFinite(intervalMs))
+            ? knowledgePerAction / (intervalMs / 1000.0)
+            : 0;
+
+        double? maxSeconds = isMaxed
+            ? 0.0
+            : (ratePerSec > 0 ? Math.Max(0, maxKnowledge - safeKnowledge) / ratePerSec : null);
+
+        double? nextNodeSeconds = null;
+        if (!isMaxed && ratePerSec > 0)
+        {
+            int nextIdx = Math.Clamp(availableMinor, 0, minorTarget - 1);
+            while (nextIdx < minorTarget && unlockThresholds[nextIdx] <= safeKnowledge) nextIdx++;
+            if (nextIdx < minorTarget)
+            {
+                nextNodeSeconds = Math.Max(0, unlockThresholds[nextIdx] - safeKnowledge) / ratePerSec;
+            }
+        }
+
+        int unlockableMinor = Math.Clamp(availableMinor - unlockedMinor, 0, Math.Max(0, totalMinor - unlockedMinor));
+        int unlockableMajor = Math.Clamp(availableMajor - unlockedMajor, 0, Math.Max(0, totalMajor - unlockedMajor));
+
+        return new AstrologyReading(
+            Constellation: constellation,
+            Knowledge: safeKnowledge,
+            MaxKnowledge: maxKnowledge,
+            MaxSeconds: maxSeconds,
+            NextNodeSeconds: nextNodeSeconds,
+            UnlockedNodes: unlockedMinor + unlockedMajor,
+            AvailableNodes: Math.Min(availableMinor, totalMinor) + Math.Min(availableMajor, totalMajor),
+            TotalNodes: totalMinor + totalMajor,
+            UnlockableNodes: unlockableMinor + unlockableMajor,
+            IsMaxed: isMaxed);
+    }
+}
+
+internal sealed class NoticeQueue
+{
+    private const int MaxNotices = 6;
+    private readonly object _gate = new();
+    private readonly List<NoticeReading> _items = new();
+    private readonly Dictionary<string, long> _recentNewItems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _kindCooldown = new(StringComparer.Ordinal);
+    private long _nextId;
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _items.Clear();
+            _recentNewItems.Clear();
+            _kindCooldown.Clear();
+        }
+    }
+
+    public void Push(string kind, string title, string detail, string skill, long nowMs, long cooldownMs = 0, double? chance = null, bool replace = false)
+    {
+        lock (_gate)
+        {
+            if (cooldownMs > 0 && _kindCooldown.TryGetValue(kind, out var lastMs) && nowMs - lastMs < cooldownMs)
+                return;
+            if (kind == "rare_drop" && _recentNewItems.TryGetValue(detail, out var newAt) && nowMs - newAt < 2500)
+                return;
+            if (kind == "new_item")
+                _recentNewItems[detail] = nowMs;
+
+            _kindCooldown[kind] = nowMs;
+            // A lasting problem keeps one place, so that it can't push a pet out of the list.
+            if (replace) _items.RemoveAll(n => n.Kind == kind);
+            _items.Add(new NoticeReading(++_nextId, kind, title, detail, skill, nowMs, chance));
+            if (_items.Count > MaxNotices)
+                _items.RemoveAt(0);
+        }
+    }
+
+    public IReadOnlyList<NoticeReading>? Snapshot(long nowMs, long maxAgeMs = 3_600_000)
+    {
+        lock (_gate)
+        {
+            _items.RemoveAll(n => nowMs - n.At > maxAgeMs);
+            return _items.Count > 0 ? _items.ToArray() : null;
+        }
+    }
+}
+
+internal static class Snapshot
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    // One writer, any number of readers. No save files, user IDs, network or inbound commands.
+    public static void Publish(string dir, Reading reading) => Publish(dir, new Payload(reading));
+
+    public static void Publish(string dir, Payload payload)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var path = Path.Combine(dir, "melvor-deck-v1.json");
+        var temp = Path.Combine(dir, Path.GetRandomFileName());
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            version = 1,
+            at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            reading = payload.Reading,
+            wine = payload.Wine,
+            farming = payload.Farming,
+            ranching = payload.Ranching,
+            money = payload.Money,
+            astrology = payload.Astrology,
+            notices = payload.Notices,
+            activeDrains = payload.ActiveDrains,
+            offlineMax = payload.OfflineMax
+        }, JsonOptions);
+        using (var stream = new FileStream(temp, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        }))
+        {
+            try { stream.Write(bytes); stream.Flush(); File.Move(temp, path, true); }
+            finally { File.Delete(temp); }
+        }
+    }
+}
