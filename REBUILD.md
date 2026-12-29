@@ -15,6 +15,7 @@
 ## Updating
 
 - **Our mod or plugin:** `./install.sh` with the game closed.
+- **Downloads:** `./package.py` builds the mod's and the plugin's zip into `dist/`. It publishes nothing, and stops when something isn't committed or a file holds a path of this computer.
 - **After a game update:** nothing, if the key still works. If not, `MelvorModLoader.log` in the game's folder says what failed; `./build.sh` checks the mod against the new game.
 - **The loader:** it publishes no Linux builds, so build one from its source with its `Dev/package-linux.sh "<game folder>" <output.zip>`, then `./install.sh --loader <output.zip>`.
 - **The game doesn't start:** move `override.cfg` out of the game's folder. That is the game without mods.
