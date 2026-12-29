@@ -434,30 +434,6 @@ fn valid_hex(s: &str) -> Option<String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum View {
-    Active,
-    Next4,
-    Level,
-    Farming,
-    Ranching,
-}
-
-impl View {
-    const DEFAULT_ORDER: [View; 5] = [View::Next4, View::Active, View::Level, View::Farming, View::Ranching];
-
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "active" | "auto" => Some(Self::Active),
-            "next4" => Some(Self::Next4),
-            "level" => Some(Self::Level),
-            "farming" => Some(Self::Farming),
-            "ranching" => Some(Self::Ranching),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum OverviewMode {
     Pin,
     Auto,
@@ -553,19 +529,10 @@ impl AlertStyle {
 
 #[derive(Clone)]
 struct Config {
-    view_order: [View; 5],
-    cycle_sec: f64,
-    auto_return_sec: f64,
-    page_next4: bool,
-    page_active: bool,
-    page_level: bool,
-    page_farming: bool,
-    page_ranching: bool,
     overview_rows: OverviewRows,
     /// Timers with longer to go than this stay off the overview.
     overview_max_sec: f64,
     adaptive_rows: bool,
-    multi_active_drains: bool,
     potions: bool,
     hide_far_levels: bool,
     /// Show when timers end instead of how long is left.
@@ -610,38 +577,10 @@ impl Config {
             let v = &s[k];
             v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).unwrap_or(default).clamp(0.0, max)
         };
-        let mut order: Vec<View> = Vec::with_capacity(5);
-        if let Some(arr) = s["viewOrder"].as_array() {
-            for item in arr {
-                if let Some(v) = item.as_str().and_then(View::parse)
-                    && !order.contains(&v)
-                {
-                    order.push(v);
-                }
-            }
-        } else if let Some(v) = s["defaultView"].as_str().and_then(View::parse) {
-            order.push(v);
-        }
-        for v in View::DEFAULT_ORDER {
-            if !order.contains(&v) {
-                order.push(v);
-            }
-        }
-        let view_order = [order[0], order[1], order[2], order[3], order[4]];
-        let page_active = s["pageActive"].as_bool().or_else(|| s["pageAuto"].as_bool()).unwrap_or(true);
         Self {
-            view_order,
-            cycle_sec: f("cycleSec", 0.0, 3600.0),
-            auto_return_sec: f("autoReturnSec", 0.0, 3600.0),
-            page_next4: b("pageNext4", true),
-            page_active,
-            page_level: b("pageLevel", false),
-            page_farming: b("pageFarming", true),
-            page_ranching: b("pageRanching", true),
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
             overview_max_sec: Some(f("overviewMaxHours", 15.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
             adaptive_rows: b("adaptiveRows", true),
-            multi_active_drains: b("multiActiveDrains", false),
             potions: b("trackPotions", false),
             hide_far_levels: b("hideFarLevels", true),
             finish_times: s["timeStyle"] == "clock",
@@ -675,20 +614,6 @@ impl Config {
             food_warn_sec: f("foodWarnHours", 6.0, 168.0) * 3600.0,
             money_warn_sec: f("moneyWarnHours", 12.0, 168.0) * 3600.0,
             show_icon: b("showIcon", true),
-        }
-    }
-
-    fn primary_view(&self) -> View {
-        self.view_order.into_iter().find(|v| self.page_enabled(*v)).unwrap_or(self.view_order[0])
-    }
-
-    fn page_enabled(&self, v: View) -> bool {
-        match v {
-            View::Next4 => self.page_next4,
-            View::Active => self.page_active,
-            View::Level => self.page_level,
-            View::Farming => self.page_farming,
-            View::Ranching => self.page_ranching,
         }
     }
 
@@ -800,27 +725,9 @@ struct OverviewRow {
 }
 
 enum Scene {
-    Single {
-        header: String,
-        value: String,
-        detail: String,
-        color: String,
-        glyph: Glyph,
-        overlay: Option<AlertOverlay>,
-        page: Option<(usize, usize)>,
-        show_icon: bool,
-    },
-    Overview {
-        rows: Vec<OverviewRow>,
-        max_rows: usize,
-        overlay: Option<AlertOverlay>,
-        page: Option<(usize, usize)>,
-    },
-    Banner {
-        notice: Notice,
-        extra: usize,
-        bright: bool,
-    },
+    Single { header: String, value: String, detail: String, color: String, glyph: Glyph, overlay: Option<AlertOverlay>, show_icon: bool },
+    Overview { rows: Vec<OverviewRow>, max_rows: usize, overlay: Option<AlertOverlay> },
+    Banner { notice: Notice, extra: usize, bright: bool },
 }
 
 /// The local time of day, from seconds since 1970.
@@ -946,22 +853,6 @@ fn glyph_svg(glyph: Glyph) -> &'static str {
     }
 }
 
-fn page_dots_svg(page: Option<(usize, usize)>, cx: f64, cy: f64, color: &str) -> String {
-    let mut dots = String::new();
-    if let Some((idx, total)) = page
-        && total > 1
-    {
-        let spacing = 10.5;
-        let start = cx - (total as f64 - 1.0) * spacing / 2.0;
-        for i in 0..total {
-            let x = start + i as f64 * spacing;
-            let (fill, r) = if i == idx { (color, 2.5) } else { ("#384a63", 1.7) };
-            dots.push_str(&format!(r#"<circle cx="{x:.1}" cy="{cy:.1}" r="{r}" fill="{fill}"/>"#));
-        }
-    }
-    dots
-}
-
 fn notice_palette(kind: &str) -> (&'static str, Glyph, bool) {
     match kind {
         "test" => ("#68ebc6", Glyph::Star, true),
@@ -1084,7 +975,7 @@ fn finalize_strip_svg(mut svg: String, scene: &Scene, settings: &Value) -> Strin
 
 fn render_key(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon } => {
+        Scene::Single { header, value, detail, color, glyph, overlay, show_icon } => {
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
             let vlen = value.chars().count();
             let (header_y, value_y, div_y, detail_y, vfs, hfs, dfs) = if *show_icon {
@@ -1128,7 +1019,6 @@ fn render_key(scene: &Scene) -> String {
             } else {
                 String::new()
             };
-            let dots = page_dots_svg(*page, 72.0, 132.0, color);
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
     <rect width="144" height="144" rx="15" fill="{bg}"/>
@@ -1138,22 +1028,10 @@ fn render_key(scene: &Scene) -> String {
     <text x="72" y="{value_y}" dy="0.35em" font-family="Noto Sans Mono, DejaVu Sans Mono, monospace" font-size="{vfs}" fill="#ffffff">{value}</text>
     <path d="M22 {div_y}H122" stroke="{color}" stroke-width="2" opacity=".45"/>
     <text x="72" y="{detail_y}" font-size="{dfs}" fill="#e8f0fa">{detail}</text>
-    </g>{dots}{chrome}</svg>"##
+    </g>{chrome}</svg>"##
             )
         }
-        Scene::Overview { rows, max_rows, overlay, page } => {
-            if rows.is_empty() {
-                return render_key(&Scene::Single {
-                    header: "OVERVIEW".into(),
-                    value: "All clear".into(),
-                    detail: "No timers".into(),
-                    color: "#99b3ce".into(),
-                    glyph: Glyph::Gem,
-                    overlay: overlay.clone(),
-                    page: *page,
-                    show_icon: true,
-                });
-            }
+        Scene::Overview { rows, max_rows, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
             let mut body = String::new();
             let count = (*max_rows).clamp(2, 4);
@@ -1257,11 +1135,10 @@ fn render_key(scene: &Scene) -> String {
                     }
                 }
             }
-            let dots = page_dots_svg(*page, 72.0, 132.0, "#68ebc6");
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
     <rect width="144" height="144" rx="15" fill="{bg}"/>
-    <g font-family="Noto Sans, DejaVu Sans, sans-serif" font-weight="bold">{body}</g>{dots}{chrome}</svg>"##
+    <g font-family="Noto Sans, DejaVu Sans, sans-serif" font-weight="bold" transform="translate(0 4)">{body}</g>{chrome}</svg>"##
             )
         }
         Scene::Banner { notice, extra, bright } => {
@@ -1318,7 +1195,7 @@ fn render_key(scene: &Scene) -> String {
 
 fn render_strip(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon } => {
+        Scene::Single { header, value, detail, color, glyph, overlay, show_icon } => {
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
             let vfs = match value.chars().count() {
                 0..=5 => 38,
@@ -1338,7 +1215,6 @@ fn render_strip(scene: &Scene) -> String {
             } else {
                 format!(r#"<text x="100" y="18" dy="0.35em" text-anchor="middle" font-size="15" fill="{color}">{header}</text>"#)
             };
-            let dots = page_dots_svg(*page, 100.0, 91.0, color);
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
     <rect width="200" height="100" rx="10" fill="{bg}"/>
@@ -1346,22 +1222,10 @@ fn render_strip(scene: &Scene) -> String {
     {header_svg}
     <text x="100" y="51" dy="0.35em" text-anchor="middle" font-family="Noto Sans Mono, DejaVu Sans Mono, monospace" font-size="{vfs}" fill="#ffffff">{value}</text>
     <text x="100" y="79" dy="0.32em" text-anchor="middle" font-size="14" fill="#e8f0fa">{detail}</text>
-    </g>{dots}{chrome}</svg>"##
+    </g>{chrome}</svg>"##
             )
         }
-        Scene::Overview { rows, max_rows, overlay, page } => {
-            if rows.is_empty() {
-                return render_strip(&Scene::Single {
-                    header: "OVERVIEW".into(),
-                    value: "All clear".into(),
-                    detail: "No timers".into(),
-                    color: "#99b3ce".into(),
-                    glyph: Glyph::Gem,
-                    overlay: overlay.clone(),
-                    page: *page,
-                    show_icon: true,
-                });
-            }
+        Scene::Overview { rows, max_rows, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
             let mut body = String::new();
             let count = (*max_rows).clamp(2, 4);
@@ -1388,11 +1252,10 @@ fn render_strip(scene: &Scene) -> String {
                     row.color, row.color
                 ));
             }
-            let dots = page_dots_svg(*page, 100.0, 91.0, "#68ebc6");
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
     <rect width="200" height="100" rx="10" fill="{bg}"/>
-    <g font-family="Noto Sans, DejaVu Sans, sans-serif" font-weight="bold">{body}</g>{dots}{chrome}</svg>"##
+    <g font-family="Noto Sans, DejaVu Sans, sans-serif" font-weight="bold">{body}</g>{chrome}</svg>"##
             )
         }
         Scene::Banner { notice, extra, bright } => {
@@ -1476,27 +1339,6 @@ fn currency(data: &Value) -> &str {
     }
 }
 
-fn view_has_data(view: View, data: &Value) -> bool {
-    match view {
-        View::Farming => data["farming"].is_object() || data["wine"].is_object(),
-        View::Ranching => data["ranching"].is_object() || data["money"].is_object(),
-        _ => true,
-    }
-}
-
-fn available_views(data: &Value, cfg: &Config) -> Vec<View> {
-    let mut views = Vec::new();
-    for v in cfg.view_order {
-        if cfg.page_enabled(v) && view_has_data(v, data) {
-            views.push(v);
-        }
-    }
-    if views.is_empty() {
-        views.push(View::Active);
-    }
-    views
-}
-
 fn ranching_attention_summary(ranch: &Value, cfg: &Config) -> Option<(String, String, bool)> {
     let sick = ranch["SickCount"].as_u64().unwrap_or(0);
     let hungry = ranch["HungryCount"].as_u64().unwrap_or(0);
@@ -1539,7 +1381,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
         }
     };
 
-    // 0: Active supply / multi-ingredient drains / Astrology Max
+    // 0: Active supply (the material that runs out first, as everything stops then) / Astrology Max
     if cfg.ov_active != OverviewMode::Off {
         let is_pin = cfg.ov_active == OverviewMode::Pin;
         if state == "active" {
@@ -1558,21 +1400,18 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     highlight: warn,
                 });
             }
-            if !drains.is_empty() {
-                let take_n = if cfg.multi_active_drains { max_rows } else { 1 };
-                for (idx, (name, t)) in drains.into_iter().take(take_n).enumerate() {
-                    let warn = cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec;
-                    push(OverviewRow {
-                        pinned: is_pin && idx == 0,
-                        pin_order: 0,
-                        sort_key: t,
-                        label: name,
-                        value: track.stock_compact(t, now, cfg),
-                        value_wide: track.stock(t, now, cfg),
-                        color: if warn { "#ff7b72" } else { "#ffcc72" },
-                        highlight: warn,
-                    });
-                }
+            if let Some((name, t)) = drains.into_iter().next() {
+                let warn = cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec;
+                push(OverviewRow {
+                    pinned: is_pin,
+                    pin_order: 0,
+                    sort_key: t,
+                    label: name,
+                    value: track.stock_compact(t, now, cfg),
+                    value_wide: track.stock(t, now, cfg),
+                    color: if warn { "#ff7b72" } else { "#ffcc72" },
+                    highlight: warn,
+                });
             } else if data["astrology"].is_object() {
                 let astro = &data["astrology"];
                 if astro["IsMaxed"].as_bool() == Some(true) {
@@ -2022,218 +1861,71 @@ fn make_overlay(alert: Option<&Alert>, cfg: &Config, blink_active: bool, now: u6
     Some(AlertOverlay { severity: a.severity, color: cfg.alert_color(a.severity).to_string(), style: cfg.alert_style, blink_on })
 }
 
+/// `warning` is the alert to show, if any. `blink_active` is false once it has blinked for long enough.
 #[allow(clippy::too_many_arguments)]
 fn build_scene(
     data: &Value,
     track: &CountdownTrack,
     now: u64,
-    view: View,
     dismissed: &HashSet<NoticeId>,
     cfg: &Config,
     encoder: bool,
-    alert: Option<&Alert>,
+    warning: Option<&Alert>,
     blink_active: bool,
-    takeover: Option<&Alert>,
 ) -> Scene {
-    let overlay = make_overlay(alert, cfg, blink_active, now);
-    let single =
-        |header: &str, value: &str, detail: &str, color: &str, glyph: Glyph, ov: Option<AlertOverlay>, page: Option<(usize, usize)>| {
-            Scene::Single {
-                header: header.into(),
-                value: value.into(),
-                detail: detail.into(),
-                color: color.into(),
-                glyph,
-                overlay: ov,
-                page,
-                show_icon: cfg.show_icon,
-            }
-        };
+    let overlay = make_overlay(warning, cfg, blink_active, now);
+    let previewing = warning.is_some_and(|a| a.kind == "preview");
+    let single = |header: &str, value: &str, detail: &str, color: &str, glyph: Glyph, overlay: Option<AlertOverlay>| Scene::Single {
+        header: header.into(),
+        value: value.into(),
+        detail: detail.into(),
+        color: color.into(),
+        glyph,
+        overlay,
+        show_icon: cfg.show_icon,
+    };
+    let status = |value: &str, detail: &str, overlay| single("MELVOR II", value, detail, "#99b3ce", Glyph::Gem, overlay);
 
     if !fresh(data, now) {
-        if let Some(a) = alert
-            && a.kind == "preview"
-        {
-            return single("MELVOR II", OFFLINE, "Alert preview", "#99b3ce", Glyph::Gem, overlay, None);
-        }
-        return single("MELVOR II", OFFLINE, "No signal", "#99b3ce", Glyph::Gem, None, None);
+        return status(OFFLINE, if previewing { "Alert preview" } else { "No signal" }, overlay.filter(|_| previewing));
     }
-
-    let r = &data["reading"];
-    let skill = r["Skill"].as_str().unwrap_or("");
-    let state = r["State"].as_str().unwrap_or("");
+    let state = data["reading"]["State"].as_str().unwrap_or("");
     if state == "menu" {
-        return single("MELVOR II", "Menu", "Pick a save", "#99b3ce", Glyph::Gem, overlay, None);
+        return status("Menu", "Pick a save", overlay);
     }
 
     let pending = active_notices(data, dismissed, cfg);
-    let previewing = alert.is_some_and(|a| a.kind == "preview");
     if !previewing && let Some(top) = pending.first() {
         let bright = !cfg.pulse_notices || (now / 1000) % 2 == 0;
         return Scene::Banner { notice: top.clone(), extra: pending.len() - 1, bright };
     }
 
-    let views = available_views(data, cfg);
-    let view = if views.contains(&view) { view } else { views[0] };
-    let page = views.iter().position(|v| *v == view).map(|i| (i, views.len()));
-
-    // Takeover alert mode: replaces any view with the urgent alert until user taps to peek/snooze!
-    if let Some(a) = takeover {
-        let c = cfg.alert_color(a.severity);
-        return single(&a.header, &a.value, &a.detail, c, a.glyph, overlay, page);
+    if cfg.alert_style == AlertStyle::Takeover
+        && let Some(a) = warning
+    {
+        return single(&a.header, &a.value, &a.detail, cfg.alert_color(a.severity), a.glyph, overlay);
     }
 
-    match view {
-        View::Next4 => {
-            let max_rows = cfg.overview_rows.resolve(encoder);
-            let rows = overview_rows(data, track, now, cfg, max_rows);
-            match &rows[..] {
-                [row] if cfg.adaptive_rows => {
-                    let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
-                    single(&row.label, &row.value_wide, "Next up", row.color, glyph, overlay, page)
-                }
-                _ => {
-                    let max_rows = if cfg.adaptive_rows { rows.len().clamp(2, max_rows) } else { max_rows };
-                    Scene::Overview { rows, max_rows, overlay, page }
-                }
+    let max_rows = cfg.overview_rows.resolve(encoder);
+    let rows = overview_rows(data, track, now, cfg, max_rows);
+    match &rows[..] {
+        [] => {
+            let skill = data["reading"]["Skill"].as_str().unwrap_or("");
+            match state {
+                "idle" => status("Idle", "No action", overlay),
+                "paused" => status("Paused", skill, overlay),
+                "waiting" => status("Learning", skill, overlay),
+                "unsupported" => status("No data", skill, overlay),
+                _ => status("All clear", "No timers", overlay),
             }
         }
-        View::Active => match state {
-            "idle" => single("MELVOR II", "Idle", "No action", "#99b3ce", Glyph::Gem, overlay, page),
-            "paused" => single("MELVOR II", "Paused", skill, "#99b3ce", Glyph::Gem, overlay, page),
-            "waiting" => single("MELVOR II", "Learning", skill, "#99b3ce", Glyph::Gem, overlay, page),
-            "unsupported" => single("MELVOR II", "No data", skill, "#99b3ce", Glyph::Gem, overlay, page),
-            "active" => {
-                if let Some((res, t)) =
-                    track.supply(data, now, cfg).filter(|(name, _)| !track.is_potion(name) || !data["astrology"].is_object())
-                {
-                    let color = if cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec { cfg.crit_color.as_str() } else { "#ffcc72" };
-                    single("RUNS OUT", &track.stock(t, now, cfg), &res, color, Glyph::Gem, overlay, page)
-                } else if data["astrology"].is_object() {
-                    let astro = &data["astrology"];
-                    let cname = astro["Constellation"].as_str().unwrap_or("Astrology");
-                    if astro["IsMaxed"].as_bool() == Some(true) {
-                        single("ASTRO MAXED", "All nodes", cname, "#68ebc6", Glyph::Star, overlay, page)
-                    } else if let Some(mt) = track.remaining("astro_max", now) {
-                        single("ASTRO MAX", &track.eta(mt, now, cfg), cname, "#d2a8ff", Glyph::Star, overlay, page)
-                    } else {
-                        single("ASTROLOGY", "Studying", cname, "#d2a8ff", Glyph::Star, overlay, page)
-                    }
-                } else {
-                    single("SUPPLY", "No drain", skill, "#ffcc72", Glyph::Gem, overlay, page)
-                }
-            }
-            _ => single("MELVOR II", OFFLINE, "No signal", "#99b3ce", Glyph::Gem, None, None),
-        },
-        View::Level => {
-            if state != "active" {
-                let word = match state {
-                    "idle" => "Idle",
-                    "paused" => "Paused",
-                    "waiting" => "Learning",
-                    "unsupported" => "No data",
-                    _ => OFFLINE,
-                };
-                return single(
-                    "NEXT LEVEL",
-                    word,
-                    if skill.is_empty() { "No action" } else { skill },
-                    "#68ebc6",
-                    Glyph::Chevron,
-                    overlay,
-                    page,
-                );
-            }
-            let name = r["LevelSkill"].as_str().filter(|s| !s.is_empty()).unwrap_or(skill);
-            let target = r["Target"].as_u64();
-            let top = match target {
-                Some(0) | None => "NEXT LEVEL".into(),
-                Some(n) => format!("LEVEL {n}"),
-            };
-            let value = if target == Some(0) {
-                "Max".into()
-            } else {
-                match track.remaining("level", now) {
-                    Some(t) if t > 0.0 => track.eta(t, now, cfg),
-                    Some(_) => "Done".into(),
-                    None => "No XP".into(),
-                }
-            };
-            if cfg.hide_far_levels && track.level_out_of_reach(data, now) {
-                return single(&top, &value, "Out of reach", "#99b3ce", Glyph::Chevron, overlay, page);
-            }
-            single(&top, &value, name, "#68ebc6", Glyph::Chevron, overlay, page)
+        [row] if cfg.adaptive_rows => {
+            let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
+            single(&row.label, &row.value_wide, "Next up", row.color, glyph, overlay)
         }
-        View::Farming => {
-            let wine_t = track.remaining("wine", now);
-            let wine_item = data["wine"]["Item"].as_str().unwrap_or("Wine");
-            let next_t = track.remaining("farming", now);
-            let next_crop = data["farming"]["NextCrop"].as_str().unwrap_or("");
-
-            if let Some(t) = wine_t
-                && cfg.wine_warn_sec > 0.0
-                && t <= cfg.wine_warn_sec
-            {
-                return single("WINE LOW", &track.stock(t, now, cfg), wine_item, &cfg.crit_color, Glyph::Wine, overlay, page);
-            }
-            if let Some((ready, one)) = ready_plots(&data["farming"]) {
-                let val = format!("{ready} plot{}", if one { "" } else { "s" });
-                let detail = wine_t.map(|t| format!("Wine {}", track.stock(t, now, cfg))).unwrap_or_else(|| "Harvest crops".into());
-                return single("FARM READY", &val, &detail, &cfg.attn_color, Glyph::Leaf, overlay, page);
-            }
-            if let Some(n) = empty_plots(&data["farming"], cfg) {
-                let detail = next_t.map(|t| format!("Crop {}", track.eta(t, now, cfg))).unwrap_or_else(|| "Plant crops".into());
-                return single("EMPTY PLOTS", &n.to_string(), &detail, "#7ee787", Glyph::Leaf, overlay, page);
-            }
-            if let Some(t) = wine_t {
-                let detail = if let Some(ft) = next_t { format!("Crop {}", track.eta(ft, now, cfg)) } else { wine_item.to_string() };
-                return single("WINE", &track.stock(t, now, cfg), &detail, "#d2a8ff", Glyph::Wine, overlay, page);
-            }
-            if let Some(ft) = next_t {
-                let detail = if next_crop.is_empty() { "Next harvest" } else { next_crop };
-                return single("FARMING", &track.eta(ft, now, cfg), detail, "#7ee787", Glyph::Leaf, overlay, page);
-            }
-            single("FARMING", "All clear", "No harvest", "#7ee787", Glyph::Leaf, overlay, page)
-        }
-        View::Ranching => {
-            let ranch = &data["ranching"];
-            let food_t = track.remaining("food", now);
-            let money_t = track.remaining("money", now);
-            let food_item = ranch["FoodItem"].as_str().unwrap_or("Food");
-
-            if let Some((val, detail, critical)) = ranching_attention_summary(ranch, cfg) {
-                let color = if critical { &cfg.crit_color } else { &cfg.attn_color };
-                return single("RANCHING", &val, &detail, color, Glyph::Paw, overlay, page);
-            }
-            if let Some(mt) = money_t
-                && (food_t.is_none() || mt <= food_t.unwrap_or(f64::MAX))
-            {
-                let color = if cfg.money_warn_sec > 0.0 && mt <= cfg.money_warn_sec { cfg.crit_color.as_str() } else { "#f2cc60" };
-                let net = data["money"]["NetPerHour"].as_f64().unwrap_or(0.0);
-                return single(
-                    if currency(data) == "GP" { "GP RUNS OUT" } else { "RUNS OUT" },
-                    &track.stock(mt, now, cfg),
-                    &format!("{} net", format_rate(net)),
-                    color,
-                    Glyph::Coin,
-                    overlay,
-                    page,
-                );
-            }
-            if let Some(ft) = food_t {
-                let color = if cfg.food_warn_sec > 0.0 && ft <= cfg.food_warn_sec { cfg.crit_color.as_str() } else { "#79c0ff" };
-                let detail = if let Some(net) = data["money"]["NetPerHour"].as_f64() {
-                    if currency(data) == "GP" { format!("GP {}", format_rate(net)) } else { format!("{} net", format_rate(net)) }
-                } else {
-                    food_item.to_string()
-                };
-                return single("RANCH FOOD", &track.stock(ft, now, cfg), &detail, color, Glyph::Paw, overlay, page);
-            }
-            if let Some(net) = data["money"]["NetPerHour"].as_f64() {
-                let detail = format!("{} net", format_rate(net));
-                return single("RANCH MONEY", "Covered", &detail, "#7ee787", Glyph::Coin, overlay, page);
-            }
-            single("RANCHING", "All good", "Enclosures", "#79c0ff", Glyph::Paw, overlay, page)
+        _ => {
+            let max_rows = if cfg.adaptive_rows { rows.len().clamp(2, max_rows) } else { max_rows };
+            Scene::Overview { rows, max_rows, overlay }
         }
     }
 }
@@ -2287,11 +1979,8 @@ struct Key {
     settings: Value,
     cfg: Config,
     visible: bool,
-    view: View,
     last: String,
     layout_sent: bool,
-    last_input: Instant,
-    last_cycle: Instant,
     pressed: Option<Instant>,
     held: bool,
     /// It was held: start the game if it is closed.
@@ -2301,48 +1990,35 @@ struct Key {
     sounded_at: u64,
     /// Nothing sounds the first time a key is drawn: what it shows was there already.
     first: bool,
-    /// A banner covers the views, so they don't cycle.
-    banner: bool,
-    /// The alert that has taken over the key.
-    takeover: Option<&'static str>,
+    /// The alert that is shown. A tap clears it.
+    warning: Option<&'static str>,
     preview_until: Option<Instant>,
 }
 
 impl Key {
     fn new(context: Value, controller: String, settings: Value) -> Self {
         let cfg = Config::from(&settings);
-        let view = cfg.primary_view();
-        let now = Instant::now();
         Self {
             context,
             controller,
             settings,
             cfg,
             visible: true,
-            view,
             last: String::new(),
             layout_sent: false,
-            last_input: now,
-            last_cycle: now,
             pressed: None,
             held: false,
             start: false,
             mem: Memory::default(),
             sounded_at: 0,
             first: true,
-            banner: false,
-            takeover: None,
+            warning: None,
             preview_until: None,
         }
     }
 
     fn is_encoder(&self) -> bool {
         self.controller == "Encoder"
-    }
-
-    fn touched(&mut self) {
-        self.last_input = Instant::now();
-        self.last_cycle = self.last_input;
     }
 
     fn dismiss_all(&mut self, data: &Value) {
@@ -2359,32 +2035,27 @@ impl Key {
         self.preview_until.is_some_and(|t| Instant::now() < t)
     }
 
-    /// A short press or tap: clear the banner, look past a takeover, or show the next view.
+    /// A short press or tap: clear the banner, or else the warning.
     fn tap(&mut self, data: &Value) {
-        self.touched();
-        if self.is_preview_active() && self.takeover.is_some() {
+        if self.is_preview_active() {
             self.preview_until = None;
         } else if let Some(top) = active_notices(data, &self.mem.dismissed, &self.cfg).first() {
             self.mem.dismissed.insert(top.id);
-        } else if let Some(kind) = self.takeover.take() {
+        } else if let Some(kind) = self.warning.take() {
             self.snooze(kind);
-        } else {
-            self.view = step_view(self.view, &available_views(data, &self.cfg), 1);
         }
     }
 
-    /// A long press, or the dial pressed: clear everything and go back to the primary view.
-    fn home(&mut self, data: &Value) {
-        self.touched();
+    /// A long press, or the dial pressed: clear everything.
+    fn clear_all(&mut self, data: &Value) {
         self.dismiss_all(data);
         self.mem.alerts.values_mut().for_each(|s| s.snoozed = true);
         self.preview_until = None;
-        self.view = self.cfg.primary_view();
     }
 
     /// The key or the strip was held. Turning the dial's knob into a start button would be too easy to hit.
     fn hold(&mut self, data: &Value) {
-        self.home(data);
+        self.clear_all(data);
         self.start = self.cfg.hold_starts;
     }
 
@@ -2400,22 +2071,10 @@ impl Key {
         }
 
         let pending = active_notices(data, &self.mem.dismissed, &self.cfg);
-        self.banner = valid && !pending.is_empty();
         if let Some(newest) = pending.iter().map(|n| n.id.1).max().filter(|at| *at > self.sounded_at) {
             sound |= self.cfg.sound_on_banner;
             self.sounded_at = newest;
         }
-        if !self.banner {
-            if self.cfg.cycle_sec > 0.0 {
-                if self.last_cycle.elapsed().as_secs_f64() >= self.cfg.cycle_sec {
-                    self.view = step_view(self.view, &available_views(data, &self.cfg), 1);
-                    self.last_cycle = now_i;
-                }
-            } else if self.cfg.auto_return_sec > 0.0 && self.last_input.elapsed().as_secs_f64() >= self.cfg.auto_return_sec {
-                self.view = self.cfg.primary_view();
-            }
-        }
-
         let alerts = if valid { current_alerts(data, track, now, &self.cfg) } else { Vec::new() };
         if valid {
             sound |= self.mem.note(&alerts, now_i);
@@ -2424,32 +2083,22 @@ impl Key {
         if preview.is_none() {
             self.preview_until = None;
         }
-        let top = preview.as_ref().or(alerts.first());
-        let takeover = match (self.cfg.alert_style, &preview) {
-            (AlertStyle::Takeover, Some(_)) => preview.as_ref(),
-            (AlertStyle::Takeover, None) => alerts.iter().find(|a| !self.mem.alerts.get(a.kind).is_some_and(|s| s.snoozed)),
-            _ => None,
-        };
-        self.takeover = takeover.map(|a| a.kind);
+        // One that was cleared stays away until it has been over for a while, or gets worse.
+        let warning = preview.as_ref().or_else(|| alerts.iter().find(|a| !self.mem.alerts.get(a.kind).is_some_and(|s| s.snoozed)));
+        self.warning = warning.map(|a| a.kind);
         let blink = self.cfg.alert_blink_sec == 0.0
             || preview.is_some()
-            || top.and_then(|a| self.mem.alerts.get(a.kind)).is_some_and(|s| s.started.elapsed().as_secs_f64() < self.cfg.alert_blink_sec);
+            || warning
+                .and_then(|a| self.mem.alerts.get(a.kind))
+                .is_some_and(|s| s.started.elapsed().as_secs_f64() < self.cfg.alert_blink_sec);
 
-        let scene = build_scene(data, track, now, self.view, &self.mem.dismissed, &self.cfg, self.is_encoder(), top, blink, takeover);
+        let scene = build_scene(data, track, now, &self.mem.dismissed, &self.cfg, self.is_encoder(), warning, blink);
         // Only a first drawing with readings settles what "was there already".
         if valid && std::mem::take(&mut self.first) {
             sound = false;
         }
         (scene, sound)
     }
-}
-
-fn step_view(current: View, views: &[View], delta: i64) -> View {
-    if views.is_empty() {
-        return current;
-    }
-    let idx = views.iter().position(|v| *v == current).unwrap_or(0) as i64;
-    views[(idx + delta).rem_euclid(views.len() as i64) as usize]
 }
 
 fn now_ms() -> u64 {
@@ -2468,14 +2117,6 @@ fn next_wait(keys: &HashMap<String, Key>) -> Duration {
             && !k.held
         {
             wake_in(HOLD.saturating_sub(t.elapsed()));
-        }
-        // Views stay where they are under a banner, so there is nothing to wake up for.
-        if !k.banner {
-            if k.cfg.cycle_sec > 0.0 {
-                wake_in(Duration::from_secs_f64(k.cfg.cycle_sec).saturating_sub(k.last_cycle.elapsed()));
-            } else if k.cfg.auto_return_sec > 0.0 && k.view != k.cfg.primary_view() {
-                wake_in(Duration::from_secs_f64(k.cfg.auto_return_sec).saturating_sub(k.last_input.elapsed()));
-            }
         }
         if let Some(until) = k.preview_until {
             wake_in(until.saturating_duration_since(Instant::now()));
@@ -2514,13 +2155,8 @@ fn handle(keys: &mut HashMap<String, Key>, deck: &Deck, event: Value, data: &Val
     match event.event() {
         "willDisappear" => k.visible = false,
         "didReceiveSettings" => {
-            let before = k.cfg.primary_view();
             k.settings = event.settings();
             k.cfg = Config::from(&k.settings);
-            if k.cfg.primary_view() != before {
-                k.view = k.cfg.primary_view();
-            }
-            k.touched();
             k.last.clear();
         }
         "sendToPlugin" => match event["payload"]["cmd"].as_str() {
@@ -2541,18 +2177,8 @@ fn handle(keys: &mut HashMap<String, Key>, deck: &Deck, event: Value, data: &Val
                 k.tap(data);
             }
         }
-        "dialRotate" => {
-            let ticks = event["payload"]["ticks"].as_i64().unwrap_or(0);
-            if ticks != 0 {
-                k.touched();
-                if let Some(kind) = k.takeover.take() {
-                    k.snooze(kind);
-                }
-                k.view = step_view(k.view, &available_views(data, &k.cfg), ticks);
-            }
-        }
         "dialDown" => {
-            k.home(data);
+            k.clear_all(data);
             deck.show_ok(&k.context);
         }
         "touchTap" => {
@@ -2673,7 +2299,7 @@ mod tests {
     }
 
     #[test]
-    fn overview_multi_ingredient_and_pinned_sticky_rows() {
+    fn overview_first_material_and_pinned_rows() {
         let mut track = CountdownTrack::default();
         let data = json!({
             "version": 1,
@@ -2691,19 +2317,8 @@ mod tests {
         });
         track.ingest(&data, 10000);
 
-        // Multi-ingredient ON: 4-row overview shows Sweet Dough, Cherries, Milk, Flour!
-        let cfg_multi = Config::from(&json!({"overviewRows": "4", "multiActiveDrains": true}));
-        let rows4 = overview_rows(&data, &track, 10000, &cfg_multi, 4);
-        assert_eq!(rows4.len(), 4);
-        assert_eq!(rows4[0].label, "Sweet Dough");
-        assert_eq!(rows4[1].label, "Cherries");
-        assert_eq!(rows4[2].label, "Milk");
-        assert_eq!(rows4[3].label, "Flour");
-
-        // Multi-ingredient OFF: only Sweet Dough from active skill, then Level, Farming, GP.
-        let cfg_single = Config::from(
-            &json!({"overviewRows": "4", "multiActiveDrains": false, "overviewMaxHours": 0, "ovLevel": "auto", "hideFarLevels": false}),
-        );
+        // Of the four materials only the first to run out, then the rest.
+        let cfg_single = Config::from(&json!({"overviewRows": "4", "overviewMaxHours": 0, "ovLevel": "auto", "hideFarLevels": false}));
         let rows_single = overview_rows(&data, &track, 10000, &cfg_single, 4);
         assert_eq!(rows_single[0].label, "Sweet Dough");
         assert_eq!(rows_single[1].label, "Lvl 80");
@@ -2724,7 +2339,7 @@ mod tests {
     }
 
     #[test]
-    fn urgent_border_blinks_on_any_view_and_supports_takeover() {
+    fn urgent_border_blinks_and_supports_takeover() {
         let mut track = CountdownTrack::default();
         let data = json!({
             "version": 1,
@@ -2734,61 +2349,67 @@ mod tests {
         });
         track.ingest(&data, 10000);
 
-        // Even while looking at Level view, low active supply triggers colored blinking border!
-        let cfg = Config::from(&json!({"alertStyle": "blink_border", "critColor": "#ff5ccd", "pageLevel": true}));
+        let cfg = Config::from(&json!({"alertStyle": "blink_border", "critColor": "#ff5ccd"}));
         let alerts = current_alerts(&data, &track, 10000, &cfg);
         let alert = alerts.first();
         assert!(alert.is_some());
 
-        let scene_on = build_scene(&data, &track, 10000, View::Level, &HashSet::new(), &cfg, false, alert, true, None);
+        let scene_on = build_scene(&data, &track, 10000, &HashSet::new(), &cfg, false, alert, true);
         let svg_on = render_key(&scene_on);
-        assert!(svg_on.contains("LEVEL 80"));
+        assert!(svg_on.contains("Apple Tree"));
         assert!(svg_on.contains(r##"stroke="#ff5ccd" stroke-width="8""##));
 
         // Alternate second (11000ms) dims the blinking border!
-        let scene_off = build_scene(&data, &track, 11000, View::Level, &HashSet::new(), &cfg, false, alert, true, None);
+        let scene_off = build_scene(&data, &track, 11000, &HashSet::new(), &cfg, false, alert, true);
         let svg_off = render_key(&scene_off);
         assert!(svg_off.contains(r##"stroke="#ff5ccd" stroke-width="3" opacity="0.35""##));
 
-        // Takeover mode replaces Level view with RUNS OUT until snoozed!
-        let cfg_take = Config::from(&json!({"alertStyle": "takeover", "pageLevel": true}));
-        let scene_take = build_scene(&data, &track, 10000, View::Level, &HashSet::new(), &cfg_take, false, alert, true, alert);
+        // Takeover shows RUNS OUT in place of the list until it is cleared.
+        let cfg_take = Config::from(&json!({"alertStyle": "takeover"}));
+        let scene_take = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, alert, true);
         assert!(render_key(&scene_take).contains("RUNS OUT"));
-        let scene_snoozed = build_scene(&data, &track, 10000, View::Level, &HashSet::new(), &cfg_take, false, alert, true, None);
-        assert!(render_key(&scene_snoozed).contains("LEVEL 80"));
+        let scene_snoozed = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, None, true);
+        assert!(render_key(&scene_snoozed).contains("Apple Tree"));
     }
 
     #[test]
-    fn dial_rotate_and_press_controls() {
-        let (deck, _rx) = Deck::unconnected();
-        let data = json!({
-            "version": 1,
-            "at": 10000,
-            "reading": {"State": "active", "Skill": "Thieving"},
-            "farming": {"ReadyCount": 0},
-            "ranching": {"PetsNeeded": 0}
-        });
-        let mut keys = HashMap::new();
-        handle(
-            &mut keys,
-            &deck,
-            json!({"action": ACTION, "event": "willAppear", "context": "d1", "payload": {"controller": "Encoder", "settings": {"defaultView": "next4"}}}),
-            &data,
-        );
-        assert!(keys["\"d1\""].is_encoder());
-        assert_eq!(keys["\"d1\""].view, View::Next4);
+    fn a_tap_clears_the_warning_until_it_comes_again() {
+        for style in ["solid_border", "takeover"] {
+            let mut track = CountdownTrack::default();
+            let mut k = Key::new(json!("k"), "Keypad".into(), json!({"alertStyle": style}));
+            let low = reading(10_000, 300.0, &[]);
+            assert!(scene_has_urgent_border(&round(&mut k, &mut track, &low, 10_000).0));
+            k.tap(&low);
+            let scene = round(&mut k, &mut track, &low, 10_000).0;
+            assert!(!scene_has_urgent_border(&scene) && render_key(&scene).contains("Dough"));
+            // Over for more than a minute, and then low again.
+            k.mem.alerts.clear();
+            assert!(scene_has_urgent_border(&round(&mut k, &mut track, &low, 10_000).0));
+            k.clear_all(&low);
+            assert!(!scene_has_urgent_border(&round(&mut k, &mut track, &low, 10_000).0));
+        }
+    }
 
-        // Rotate +1 -> Active
-        handle(&mut keys, &deck, json!({"action": ACTION, "event": "dialRotate", "context": "d1", "payload": {"ticks": 1}}), &data);
-        assert_eq!(keys["\"d1\""].view, View::Active);
-
-        // Rotate -2 -> wraps backward to Ranching
-        handle(&mut keys, &deck, json!({"action": ACTION, "event": "dialRotate", "context": "d1", "payload": {"ticks": -2}}), &data);
-        assert_eq!(keys["\"d1\""].view, View::Ranching);
-
-        // Press knob -> back to primary (Next4)
-        handle(&mut keys, &deck, json!({"action": ACTION, "event": "dialDown", "context": "d1", "payload": {}}), &data);
-        assert_eq!(keys["\"d1\""].view, View::Next4);
+    #[test]
+    fn without_timers_the_key_says_what_the_game_does() {
+        let shown = |state: &str| {
+            let data = json!({"version": 1, "at": 10_000, "reading": {"State": state, "Skill": "Mining"}});
+            render_key(&build_scene(
+                &data,
+                &CountdownTrack::default(),
+                10_000,
+                &HashSet::new(),
+                &Config::from(&json!({})),
+                false,
+                None,
+                true,
+            ))
+        };
+        for (state, word) in
+            [("idle", "Idle"), ("paused", "Paused"), ("waiting", "Learning"), ("unsupported", "No data"), ("active", "All clear")]
+        {
+            assert!(shown(state).contains(word), "{state}");
+        }
     }
 
     #[test]
@@ -2815,7 +2436,7 @@ mod tests {
     }
 
     #[test]
-    fn reorderable_views_and_opt_in_rare_drop_odds() {
+    fn opt_in_rare_drop_odds() {
         let mut track = CountdownTrack::default();
         let data = json!({
             "version": 1,
@@ -2830,11 +2451,7 @@ mod tests {
         });
         track.ingest(&data, 10000);
 
-        // First enabled view in viewOrder becomes Primary automatically (legacy "auto" maps to Active).
-        let cfg = Config::from(&json!({"viewOrder": ["level", "next4", "auto", "farming", "ranching"], "pageLevel": false}));
-        assert_eq!(cfg.primary_view(), View::Next4);
-        assert_eq!(available_views(&data, &cfg), vec![View::Next4, View::Active, View::Farming, View::Ranching]);
-
+        let cfg = Config::from(&json!({}));
         // Repeat rare drops are OFF by default (no Yew Logs spam!).
         assert!(active_notices(&data, &HashSet::new(), &cfg).is_empty());
 
@@ -2852,14 +2469,14 @@ mod tests {
             "notices": [{"Id": 1, "Kind": "test", "Title": "TEST ALERT!", "Detail": "A's & B's", "Skill": "MelvorDeck", "At": 9900}]
         });
         let cfg_off = Config::from(&json!({"notifyNewItems": false, "notifyPets": false, "rareDropMaxPct": 0}));
-        let scene = build_scene(&test_data, &track, 10000, View::Active, &HashSet::new(), &cfg_off, false, None, false, None);
+        let scene = build_scene(&test_data, &track, 10000, &HashSet::new(), &cfg_off, false, None, false);
         let key_svg = render_key(&scene);
         assert!(key_svg.contains("TEST ALERT!") && key_svg.contains("A&apos;s &amp; B&apos;s") && key_svg.contains(r#"font-size="22""#));
 
         // 2-row stacked overview renders big 27px mono timers cleanly for 6-char values!
         let cfg_2 = Config::from(&json!({"overviewRows": "2", "overviewMaxHours": 0, "ranchMaintPct": 75, "ranchPetting": true}));
         let rows2 = overview_rows(&data, &track, 10000, &cfg_2, 2);
-        let scene2 = Scene::Overview { rows: rows2, max_rows: 2, overlay: None, page: Some((0, 2)) };
+        let scene2 = Scene::Overview { rows: rows2, max_rows: 2, overlay: None };
         let svg2 = render_key(&scene2);
         assert!(svg2.contains("Ranch") && svg2.contains("Hay") && svg2.contains(r#"font-size="27""#));
     }
@@ -2962,7 +2579,7 @@ mod tests {
         other["at"] = json!(12_000);
         other["reading"]["Resource"] = json!("Milk");
         assert!(!round(&mut k, &other, 12_000).1);
-        assert_eq!(k.takeover, None);
+        assert_eq!(k.warning, None);
         // Above the limit for a moment and below it again.
         assert!(!round(&mut k, &reading(13_000, 5_000.0, &[]), 13_000).1);
         assert!(!round(&mut k, &reading(14_000, 300.0, &[]), 14_000).1);
@@ -2970,7 +2587,7 @@ mod tests {
         let mut wine = reading(15_000, 300.0, &[]);
         wine["wine"] = json!({"Item": "Wine", "Seconds": 60.0});
         assert!(round(&mut k, &wine, 15_000).1);
-        assert_eq!(k.takeover, Some("wine"));
+        assert_eq!(k.warning, Some("wine"));
         // Gone for longer than ALERT_GONE: news again.
         let past = Instant::now() - ALERT_GONE;
         k.mem.alerts.get_mut("active").unwrap().absent = Some(past);
@@ -3008,22 +2625,6 @@ mod tests {
     }
 
     #[test]
-    fn no_busy_loop_while_a_banner_blocks_the_cycle() {
-        let mut track = CountdownTrack::default();
-        let mut k = Key::new(json!("k"), "Keypad".into(), json!({"cycleSec": 5}));
-        k.last_cycle = Instant::now() - Duration::from_secs(60);
-        round(&mut k, &mut track, &reading(10_000, 90_000.0, &[(1, "pet", 9_000)]), 10_000);
-        assert_eq!(k.view, View::Next4);
-        let keys = HashMap::from([("k".to_string(), k)]);
-        // Until the next full second, so at least once in this time more than the 10 ms minimum.
-        let longest = (0..4).map(|_| {
-            std::thread::sleep(Duration::from_millis(15));
-            next_wait(&keys)
-        });
-        assert!(longest.max().unwrap() > Duration::from_millis(10));
-    }
-
-    #[test]
     fn same_name_twice_in_the_drains_keeps_the_soonest() {
         let mut track = CountdownTrack::default();
         for at in [10_000u64, 11_000, 12_000] {
@@ -3044,8 +2645,6 @@ mod tests {
         track.ingest(&data, 1_000_100);
         let rows = |s: Value| overview_rows(&data, &track, 1_000_100, &Config::from(&s), 4).len();
         assert_eq!((rows(json!({})), rows(json!({"ovLevel": "auto"})), rows(json!({"n4Level": true}))), (1, 2, 2));
-        let views = |s: Value| available_views(&data, &Config::from(&s)).contains(&View::Level);
-        assert!(!views(json!({})) && views(json!({"pageLevel": true})));
     }
 
     #[test]
@@ -3151,16 +2750,11 @@ mod tests {
             let cfg = Config::from(&settings);
             let rows: Vec<String> = overview_rows(data, track, 1_000_100, &cfg, 4).into_iter().map(|r| r.label).collect();
             let alerts: Vec<String> = current_alerts(data, track, 1_000_100, &cfg).into_iter().map(|a| a.detail).collect();
-            let view = match build_scene(data, track, 1_000_100, View::Active, &HashSet::new(), &cfg, false, None, false, None) {
-                Scene::Single { detail, .. } => detail,
-                _ => panic!("one timer expected"),
-            };
-            (rows.join(","), alerts.join(","), view)
+            (rows.join(","), alerts.join(","))
         };
-        let is = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
-        assert_eq!(look(&data, &track, json!({})), is("Dough", "", "Dough"));
-        assert_eq!(look(&data, &track, json!({"multiActiveDrains": true})), is("Dough", "", "Dough"));
-        assert_eq!(look(&data, &track, json!({"trackPotions": true})), is("Cooking Potion,Dough", "Cooking Potion", "Cooking Potion"));
+        let is = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(look(&data, &track, json!({})), is("Dough", ""));
+        assert_eq!(look(&data, &track, json!({"trackPotions": true})), is("Cooking Potion,Dough", "Cooking Potion"));
 
         // An activity that uses nothing but a potion, such as Thieving without food.
         data["reading"]["Resource"] = json!("");
@@ -3168,8 +2762,8 @@ mod tests {
         data["activeDrains"].as_array_mut().unwrap().pop();
         let mut only = CountdownTrack::default();
         only.ingest(&data, 1_000_100);
-        let (rows, alerts, view) = look(&data, &only, json!({}));
-        assert!(!rows.contains("Potion") && alerts.is_empty() && !view.contains("Potion"), "{rows} {alerts} {view}");
+        let (rows, alerts) = look(&data, &only, json!({}));
+        assert!(!rows.contains("Potion") && alerts.is_empty(), "{rows} {alerts}");
     }
 
     /// Readings of a character, and the answer when the game is closed after them.
@@ -3195,7 +2789,7 @@ mod tests {
                 settings["ovLevel"] = json!("auto");
             }
             let cfg = Config::from(&settings);
-            match build_scene(data, track, 1_000_100, View::Next4, &HashSet::new(), &cfg, true, None, false, None) {
+            match build_scene(data, track, 1_000_100, &HashSet::new(), &cfg, true, None, false) {
                 Scene::Overview { rows, max_rows, .. } => (max_rows, rows.into_iter().map(|r| r.label).collect::<Vec<_>>().join(",")),
                 Scene::Single { header, .. } => (1, header),
                 Scene::Banner { .. } => panic!("no banner here"),
@@ -3215,7 +2809,6 @@ mod tests {
         assert_eq!(show(&cooking, &cook, json!({})), is(2, "Milk,Apple Tree"));
         assert_eq!(show(&cooking, &cook, json!({"hideFarLevels": false})), is(3, "Milk,Lvl 73,Apple Tree"));
         assert_eq!(show(&cooking, &cook, json!({"ovLevel": "pin"})), is(3, "Lvl 73,Milk,Apple Tree"));
-        assert_eq!(show(&cooking, &cook, json!({"multiActiveDrains": true})), is(3, "Milk,Flour,Apple Tree"));
         // A warning is shown although it is further away.
         assert_eq!(show(&data, &track, json!({"wineWarnHours": 48})), is(3, "Lvl 73,Apple Tree,Wine"));
         assert_eq!(show(&data, &track, json!({"ovLevel": "off"})), is(1, "Apple Tree"));
@@ -3272,12 +2865,12 @@ mod tests {
         assert!(!round(&mut k, &mut track, &data, 1_000_100).1);
         for now in [1_100_000, 1_900_000] {
             let (scene, sound) = round(&mut k, &mut track, &seen.follow(None, now), now);
-            assert!(!sound && k.takeover.is_none() && !scene_has_urgent_border(&scene), "closed at {now}");
+            assert!(!sound && k.warning.is_none() && !scene_has_urgent_border(&scene), "closed at {now}");
         }
         data["at"] = json!(1_950_000);
         data["reading"]["Seconds"] = json!(10.0);
         let (scene, sound) = round(&mut k, &mut track, &data, 1_950_100);
-        assert!(sound && k.takeover == Some("active") && scene_has_urgent_border(&scene), "open again");
+        assert!(sound && k.warning == Some("active") && scene_has_urgent_border(&scene), "open again");
     }
 
     #[test]

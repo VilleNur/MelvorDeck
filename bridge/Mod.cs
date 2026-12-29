@@ -71,7 +71,7 @@ public sealed class Mod : IMod
             next = now + _settings.ClampedIntervalMs;
             if (!_settings.Enabled)
             {
-                try { _window?.UpdateLiveStatus("Status: Export paused (in-game toggle OFF)."); } catch { }
+                try { _window?.UpdateLiveStatus("Status: off, nothing is sent to the Stream Deck."); } catch { }
                 return;
             }
             try

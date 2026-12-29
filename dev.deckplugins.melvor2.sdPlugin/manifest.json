@@ -2,7 +2,7 @@
   "Name": "Melvor Idle 2 Monitor",
   "Description": "Shows what needs you next in Melvor Idle 2: supplies, farming, wine and ranching, with warnings and banners. The timers go on while the game is closed.",
   "Author": "Ville",
-  "Version": "0.11.0",
+  "Version": "0.12.0",
   "CodePaths": {
     "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
   },
@@ -24,7 +24,7 @@
       "UUID": "dev.deckplugins.melvor2.monitor",
       "Name": "Unified Monitor",
       "Icon": "icons/plugin",
-      "Tooltip": "Key: tap to clear banner or cycle views, hold 0.5 s for the first view, or to start Melvor when it is closed. Dial: turn to flip views, tap the strip to clear or go on, press the knob for the first view.",
+      "Tooltip": "The soonest timers in Melvor Idle 2. Tap to clear a banner or warning. Hold to clear them all, or to start Melvor when it is closed.",
       "Controllers": [
         "Keypad",
         "Encoder"
@@ -39,10 +39,9 @@
       "Encoder": {
         "layout": "layouts/melvor-strip.json",
         "TriggerDescription": {
-          "Rotate": "Change view",
-          "Push": "Primary view / Clear banners",
-          "Touch": "Next view / Clear banner",
-          "LongTouch": "Primary view / Start Melvor"
+          "Push": "Clear everything",
+          "Touch": "Clear banner or warning",
+          "LongTouch": "Clear everything / Start Melvor"
         }
       },
       "PropertyInspectorPath": "pi/monitor.html"

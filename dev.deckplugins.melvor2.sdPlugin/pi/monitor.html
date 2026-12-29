@@ -6,34 +6,6 @@
 </head>
 <body>
   <details class="box" open>
-    <summary>Views</summary>
-    <div class="muted note">Tick the views you want. The top one is shown first.</div>
-    <div id="viewList" class="view-list"></div>
-    <hr class="sep" />
-    <div class="row">
-      <label for="cycleSec">Switch views</label>
-      <select data-num id="cycleSec">
-        <option value="0">Only when I tap or turn</option>
-        <option value="5">By itself, every 5 seconds</option>
-        <option value="10">By itself, every 10 seconds</option>
-        <option value="15">By itself, every 15 seconds</option>
-        <option value="20">By itself, every 20 seconds</option>
-        <option value="30">By itself, every 30 seconds</option>
-        <option value="60">By itself, every 60 seconds</option>
-      </select>
-    </div>
-    <div class="row" id="autoReturnRow">
-      <label for="autoReturnSec">Go back to first</label>
-      <select data-num id="autoReturnSec">
-        <option value="0">Never</option>
-        <option value="15">After 15 seconds without a tap</option>
-        <option value="30">After 30 seconds without a tap</option>
-        <option value="60">After 60 seconds without a tap</option>
-      </select>
-    </div>
-  </details>
-
-  <details class="box" open>
     <summary>Timer list</summary>
     <div class="row">
       <label for="overviewRows">Rows at most</label>
@@ -100,14 +72,13 @@
         <option value="off">Never</option>
       </select>
     </div>
-    <div class="muted note">Supplies are the food, ammo and materials your activity uses up. While you study Astrology, it is the time until the constellation is finished.</div>
+    <div class="muted note">Supplies are the food, ammo and materials your activity uses up. Only the first to run out is listed. While you study Astrology, it is the time until the constellation is finished.</div>
   </details>
 
   <details class="box" open>
     <summary>Extra timers and reminders</summary>
     <div class="muted note">Off unless you want them:</div>
     <label class="check"><input data-option type="checkbox" id="trackPotions" /> Potions: show when the ones in use run out, and warn</label>
-    <label class="check"><input data-option type="checkbox" id="multiActiveDrains" /> Materials: list all of them, not only the first to run out</label>
     <label class="check"><input data-option type="checkbox" id="emptyPlots" /> Farming: show empty plots, without a warning</label>
     <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Ranching: tell when animals want petting</label>
     <div class="row">
@@ -165,7 +136,7 @@
         <option value="#d2a8ff">Lilac</option>
       </select>
     </div>
-    <div class="muted note">Urgent: something is running out, or an animal is sick or hungry. Reminder: ready crops, petting and repairs.</div>
+    <div class="muted note">Urgent: something is running out, or an animal is sick or hungry. Reminder: ready crops, petting and repairs. A tap clears a warning until the next time.</div>
     <div class="row">
       <label for="alertSound">Sound</label>
       <div class="inline">
@@ -264,19 +235,11 @@
   <details class="box" open>
     <summary>Tapping and holding</summary>
     <label class="check"><input data-option type="checkbox" id="holdStarts" checked /> Hold to start Melvor when it is closed</label>
-    <div class="muted note"><b>Key:</b> tap to clear a banner or see the next view. Hold for half a second to clear everything and go to the first view.<br/>
-      <b>Dial:</b> turn to change view. Tap the strip to clear a banner or see the next view. Press the knob, or hold the strip, to clear everything and go to the first view. Only holding the strip starts Melvor, not the knob.</div>
+    <div class="muted note"><b>Key:</b> tap to clear a banner or a warning. Hold for half a second to clear them all.<br/>
+      <b>Dial:</b> tap the strip to clear a banner or a warning. Press the knob, or hold the strip, to clear them all. Only holding the strip starts Melvor, not the knob.</div>
   </details>
 
 <script>
-const ALL_VIEWS = [
-  { id: "next4",    key: "pageNext4",    name: "Timer list" },
-  { id: "active",   key: "pageActive",   legacyKey: "pageAuto", name: "Supplies (or Astrology)" },
-  { id: "level",    key: "pageLevel",    name: "Next level", off: true },
-  { id: "farming",  key: "pageFarming",  name: "Farming and wine" },
-  { id: "ranching", key: "pageRanching", name: "Ranching and money" },
-];
-
 function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
   actionInfo = JSON.parse(actionInfo);
   const context = actionInfo.context;
@@ -293,111 +256,6 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
   };
   const save = () => ws.send(JSON.stringify({ event: "setSettings", context, payload: settings }));
   const sendPlugin = (payload) => ws.send(JSON.stringify({ event: "sendToPlugin", action, context, payload }));
-
-  function normalizeId(id) {
-    return id === "auto" ? "active" : id;
-  }
-
-  function getOrder() {
-    let order = Array.isArray(settings.viewOrder)
-      ? settings.viewOrder.map(normalizeId).filter((id, i, arr) => ALL_VIEWS.some(v => v.id === id) && arr.indexOf(id) === i)
-      : [];
-    if (order.length === 0 && typeof settings.defaultView === "string") {
-      const n = normalizeId(settings.defaultView);
-      if (ALL_VIEWS.some(v => v.id === n)) order.push(n);
-    }
-    for (const v of ALL_VIEWS) {
-      if (!order.includes(v.id)) order.push(v.id);
-    }
-    return order;
-  }
-
-  function isEnabled(v) {
-    if (settings[v.key] !== undefined) return Boolean(settings[v.key]);
-    if (v.legacyKey && settings[v.legacyKey] !== undefined) return Boolean(settings[v.legacyKey]);
-    return !v.off;
-  }
-
-  const listEl = document.getElementById("viewList");
-  function renderViews() {
-    const order = getOrder();
-    const enabledCount = order.filter(id => isEnabled(ALL_VIEWS.find(v => v.id === id))).length;
-    const primaryId = order.find(id => isEnabled(ALL_VIEWS.find(v => v.id === id))) || order[0];
-    listEl.innerHTML = "";
-    order.forEach((id, idx) => {
-      const v = ALL_VIEWS.find(x => x.id === id);
-      const on = isEnabled(v);
-      const row = document.createElement("div");
-      row.className = "view-item" + (on ? "" : " off");
-
-      const lbl = document.createElement("label");
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = on;
-      cb.addEventListener("change", () => {
-        if (!cb.checked && enabledCount <= 1) {
-          cb.checked = true;
-          return;
-        }
-        settings[v.key] = cb.checked;
-        if (v.legacyKey) delete settings[v.legacyKey];
-        settings.viewOrder = order;
-        delete settings.defaultView;
-        save();
-        renderViews();
-      });
-      lbl.appendChild(cb);
-      lbl.appendChild(document.createTextNode(v.name));
-      row.appendChild(lbl);
-
-      if (id === primaryId) {
-        const pill = document.createElement("span");
-        pill.className = "pill";
-        pill.textContent = "First";
-        row.appendChild(pill);
-      }
-
-      const up = document.createElement("button");
-      up.type = "button";
-      up.className = "move";
-      up.textContent = "▲";
-      up.title = "Move up";
-      up.disabled = idx === 0;
-      up.addEventListener("click", () => {
-        const next = order.slice();
-        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-        settings.viewOrder = next;
-        delete settings.defaultView;
-        save();
-        renderViews();
-      });
-      row.appendChild(up);
-
-      const down = document.createElement("button");
-      down.type = "button";
-      down.className = "move";
-      down.textContent = "▼";
-      down.title = "Move down";
-      down.disabled = idx === order.length - 1;
-      down.addEventListener("click", () => {
-        const next = order.slice();
-        [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-        settings.viewOrder = next;
-        delete settings.defaultView;
-        save();
-        renderViews();
-      });
-      row.appendChild(down);
-
-      listEl.appendChild(row);
-    });
-  }
-  // Sync cycleSec vs autoReturnSec visibility.
-  const cycleEl = document.getElementById("cycleSec");
-  const autoReturnRow = document.getElementById("autoReturnRow");
-  function syncCycleUi() {
-    autoReturnRow.style.opacity = Number(cycleEl.value) > 0 ? "0.45" : "1";
-  }
 
   // Only some styles blink.
   function syncBlinkUi() {
@@ -443,7 +301,6 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
 
   // Put the settings into the page: at the start, and when they change elsewhere.
   function show() {
-    renderViews();
     for (const el of document.querySelectorAll("[data-option], [data-num]")) {
       const v = settings[el.id];
       if (el.type === "checkbox") el.checked = v ?? el.defaultChecked;
@@ -454,7 +311,6 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     }
     for (const el of document.querySelectorAll("[data-ov]"))
       el.value = settings[el.id] ?? ((settings[el.dataset.legacy] ?? el.id !== "ovLevel") ? "auto" : "off");
-    syncCycleUi();
     syncSoundUi();
     syncBlinkUi();
   }

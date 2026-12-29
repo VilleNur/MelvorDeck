@@ -43,6 +43,8 @@
 | Money keeps the last income for up to 3 minutes after a change of activity (0.11) | The tracker starts from nothing then, and no income looked like running out of GP |
 | Each kind of reading fails on its own (0.11) | A game update that breaks one shouldn't blank the key. The loader's log names it |
 | Alert style "No sign" still sounds (0.11) | The sound has its own switch |
+| The timer list is the only view (0.12) | The other views (supplies, level, farming, ranching) repeated it and nobody used them. Changing, ordering and cycling views went too. A tap now clears the warning instead |
+| Of several materials only the first to run out, without an option (0.12) | The activity stops then, so the others say nothing |
 | Banners are known by number and time | Numbers start again with every game start |
 | Food use comes from the recipe (`Recipe.Eats`) | The game's feeding uses that, not the modified value in `Stats` |
 | Bank full and failed purchases come from the event log's moves too | The game joins repeats to the old entry, so a second one was missed |
