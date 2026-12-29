@@ -29,6 +29,8 @@ Times are estimates from your recent use, so luck or a change of activity moves 
 
 ## Installing
 
+**Tested only on CachyOS** (Arch-based, KDE Plasma 6 on Wayland) with a Stream Deck+. Other distributions may work but haven't been tried.
+
 You need the native Linux version of Melvor Idle 2 from Steam (tested with 0.11.9), OpenDeck (tested with 2.14), and Git, Python 3 and the .NET 10 SDK for building the mod loader, which has no ready-made Linux version.
 
 1. Build the loader's zip ([its instructions](https://github.com/falorfrozen-cmd/MelvorModLoader#packaging-the-linux-zip); tested with 0.3.2):
@@ -78,6 +80,6 @@ Timers over 12 hours away are left out of the normal list. That limit, the rows,
 
 ## About
 
-A hobby project, tested on one computer (CachyOS, Stream Deck+). The game is in alpha, so an update can break the mod. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are in [REBUILD.md](REBUILD.md).
+A hobby project, tested on one computer. The game is in alpha, so an update can break the mod. Bug reports are welcome, code contributions are not: see [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are in [REBUILD.md](REBUILD.md).
 
 Not connected to Games by Malcs, Jagex, falorfrozen, Elgato or OpenDeck. [MIT licence](LICENSE), for what is in this repository.

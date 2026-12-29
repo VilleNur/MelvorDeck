@@ -24,6 +24,8 @@ Needs
   Melvor Mod Loader by falorfrozen (tested with 0.3.2), not included:
   https://github.com/falorfrozen-cmd/MelvorModLoader
 
+Tested only on CachyOS (Arch-based Linux).
+
 Install   Close the game and extract this zip into the game's folder.
 Settings  In the game: Mods > MelvorDeck.
 Remove    Delete the folder mods/MelvorDeck.
