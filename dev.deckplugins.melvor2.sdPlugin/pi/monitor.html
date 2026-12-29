@@ -8,7 +8,7 @@
   <details class="box" open>
     <summary>Timer list</summary>
     <div class="row">
-      <label for="overviewRows">Rows at most</label>
+      <label for="overviewRows">Max rows</label>
       <select data-option id="overviewRows">
         <option value="auto">3 on a key, 4 on a dial</option>
         <option value="2">2 (large)</option>
@@ -16,104 +16,102 @@
         <option value="4">4 (small)</option>
       </select>
     </div>
-    <label class="check"><input data-option type="checkbox" id="adaptiveRows" checked /> Make the text bigger when there are fewer timers</label>
+    <label class="check"><input data-option type="checkbox" id="adaptiveRows" checked /> Bigger text when there is room</label>
     <div class="row">
       <label for="overviewMaxHours">Hide timers over</label>
       <div class="inline"><input data-num type="number" id="overviewMaxHours" min="0" max="720" value="15" /><span class="muted">hours</span></div>
     </div>
-    <div class="muted note">0 hides nothing. Low supplies are listed anyway.</div>
+    <div class="muted note">0 = show all</div>
     <hr class="sep" />
-    <div class="muted note"><b>What to list</b></div>
+    <div class="muted note"><b>Show</b></div>
     <div class="row">
       <label for="ovActive">Supplies</label>
       <select data-ov id="ovActive" data-legacy="n4Active">
-        <option value="pin">Always, at the top</option>
-        <option value="auto" selected>When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto" selected>When soon</option>
         <option value="off">Never</option>
       </select>
     </div>
     <div class="row">
       <label for="ovLevel">Next level</label>
       <select data-ov id="ovLevel" data-legacy="n4Level">
-        <option value="pin">Always, at the top</option>
-        <option value="auto">When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto">When soon</option>
         <option value="off" selected>Never</option>
       </select>
     </div>
     <div class="row">
       <label for="ovFarming">Farming</label>
       <select data-ov id="ovFarming" data-legacy="n4Farming">
-        <option value="pin">Always, at the top</option>
-        <option value="auto" selected>When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto" selected>When soon</option>
         <option value="off">Never</option>
       </select>
     </div>
     <div class="row">
       <label for="ovWine">Wine</label>
       <select data-ov id="ovWine" data-legacy="n4Wine">
-        <option value="pin">Always, at the top</option>
-        <option value="auto" selected>When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto" selected>When soon</option>
         <option value="off">Never</option>
       </select>
     </div>
     <div class="row">
       <label for="ovRanching">Ranching</label>
       <select data-ov id="ovRanching" data-legacy="n4Ranching">
-        <option value="pin">Always, at the top</option>
-        <option value="auto" selected>When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto" selected>When soon</option>
         <option value="off">Never</option>
       </select>
     </div>
     <div class="row">
       <label for="ovMoney">Ranch money</label>
       <select data-ov id="ovMoney" data-legacy="n4Money">
-        <option value="pin">Always, at the top</option>
-        <option value="auto" selected>When among the soonest</option>
+        <option value="pin">Always</option>
+        <option value="auto" selected>When soon</option>
         <option value="off">Never</option>
       </select>
     </div>
-    <div class="muted note">Supplies are the food, ammo and materials your activity uses up. Only the first to run out is listed. While you study Astrology, it is the time until the constellation is finished.</div>
   </details>
 
   <details class="box" open>
-    <summary>Extra timers and reminders</summary>
-    <div class="muted note">Off unless you want them:</div>
-    <label class="check"><input data-option type="checkbox" id="trackPotions" /> Potions: show when the ones in use run out, and warn</label>
-    <label class="check"><input data-option type="checkbox" id="emptyPlots" /> Farming: show empty plots, without a warning</label>
-    <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Ranching: tell when animals want petting</label>
+    <summary>Extras</summary>
+    <label class="check"><input data-option type="checkbox" id="trackPotions" /> Include potions</label>
+    <label class="check"><input data-option type="checkbox" id="emptyPlots" /> Include empty farm plots</label>
+    <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Include ranch petting</label>
     <div class="row">
-      <label for="ranchMaintPct">Enclosure repairs</label>
+      <label for="ranchMaintPct">Ranch repairs</label>
       <select data-num id="ranchMaintPct">
-        <option value="0">Never tell</option>
-        <option value="75">Tell at 75% or less</option>
-        <option value="50">Tell at 50% or less</option>
-        <option value="25">Tell at 25% or less</option>
+        <option value="0">Never</option>
+        <option value="75">Below 75%</option>
+        <option value="50">Below 50%</option>
+        <option value="25">Below 25%</option>
       </select>
     </div>
     <hr class="sep" />
-    <label class="check"><input data-option type="checkbox" id="hideFarLevels" checked /> Next level: hide it if supplies run out before it</label>
+    <label class="check"><input data-option type="checkbox" id="hideFarLevels" checked /> Hide levels I won't reach</label>
   </details>
 
   <details class="box" open>
-    <summary>Warnings (only while Melvor is open)</summary>
+    <summary>Warnings</summary>
     <div class="row">
       <label for="alertStyle">Show as</label>
       <select data-option id="alertStyle">
         <option value="blink_border">Blinking border</option>
         <option value="solid_border">Solid border</option>
-        <option value="tint">Blinking border and tinted background</option>
-        <option value="takeover">Fill the key until I tap it</option>
-        <option value="dot">Small dot in the corner</option>
-        <option value="off">Nothing, only the sound</option>
+        <option value="tint">Blinking border and background</option>
+        <option value="takeover">Full key</option>
+        <option value="dot">Small dot</option>
+        <option value="off">Sound only</option>
       </select>
     </div>
     <div class="row">
-      <label for="alertBlinkSec">Keep blinking</label>
+      <label for="alertBlinkSec">Blink for</label>
       <select data-num id="alertBlinkSec">
-        <option value="0">As long as the warning lasts</option>
-        <option value="15">For 15 seconds, then stay solid</option>
-        <option value="60">For 1 minute, then stay solid</option>
-        <option value="300">For 5 minutes, then stay solid</option>
+        <option value="0">Until it is over</option>
+        <option value="15">15 seconds</option>
+        <option value="60">1 minute</option>
+        <option value="300">5 minutes</option>
       </select>
     </div>
     <div class="row">
@@ -136,7 +134,6 @@
         <option value="#d2a8ff">Lilac</option>
       </select>
     </div>
-    <div class="muted note">Urgent: something is running out, or an animal is sick or hungry. Reminder: ready crops, petting and repairs. A tap clears a warning until the next time.</div>
     <div class="row">
       <label for="alertSound">Sound</label>
       <div class="inline">
@@ -150,12 +147,12 @@
         <button type="button" class="btn" id="trySoundBtn">Try</button>
       </div>
     </div>
-    <label class="check"><input data-option type="checkbox" id="soundOnBanner" /> Play this sound for banners too</label>
+    <label class="check"><input data-option type="checkbox" id="soundOnBanner" /> Sound for banners too</label>
     <div class="btn-row">
-      <button type="button" class="btn" id="previewAlertBtn">Show a test warning (5 seconds)</button>
+      <button type="button" class="btn" id="previewAlertBtn">Test warning</button>
     </div>
     <hr class="sep" />
-    <div class="muted note"><b>Warn when there is less left than this</b> (0 = never)</div>
+    <div class="muted note"><b>Warn below</b> (0 = never)</div>
     <div class="row">
       <label for="activeWarnMin">Supplies</label>
       <div class="inline"><input data-num type="number" id="activeWarnMin" min="0" max="1440" value="15" /><span class="muted">minutes</span></div>
@@ -173,32 +170,30 @@
       <div class="inline"><input data-num type="number" id="moneyWarnHours" min="0" max="168" value="12" /><span class="muted">hours</span></div>
     </div>
     <hr class="sep" />
-    <div class="muted note"><b>Also warn when</b></div>
-    <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Crops are ready to harvest</label>
-    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Ranch animals are sick or hungry, or a ranching reminder above applies</label>
+    <div class="muted note"><b>Also warn about</b></div>
+    <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Ready crops</label>
+    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Ranch animals</label>
   </details>
 
   <details class="box">
     <summary>Banners</summary>
-    <div class="muted note">A message that fills the key until you tap it. Only while Melvor is open.</div>
-    <label class="check"><input data-option type="checkbox" id="notifyNewItems" checked /> An item found for the first time</label>
-    <label class="check"><input data-option type="checkbox" id="notifyPets" checked /> A new pet</label>
-    <label class="check"><input data-option type="checkbox" id="notifyMilestones" checked /> Slayer task done, or a mastery rank gained</label>
-    <label class="check"><input data-option type="checkbox" id="notifyStops" checked /> Bank full, activity stopped, or an animal couldn't be bought</label>
-    <label class="check"><input data-option type="checkbox" id="notifyAstroMax" checked /> Astrology constellation finished</label>
+    <label class="check"><input data-option type="checkbox" id="notifyNewItems" checked /> New items</label>
+    <label class="check"><input data-option type="checkbox" id="notifyPets" checked /> New pets</label>
+    <label class="check"><input data-option type="checkbox" id="notifyMilestones" checked /> Slayer tasks and mastery ranks</label>
+    <label class="check"><input data-option type="checkbox" id="notifyStops" checked /> Problems (bank full, activity stopped)</label>
+    <label class="check"><input data-option type="checkbox" id="notifyAstroMax" checked /> Finished constellations</label>
     <div class="row">
-      <label for="rareDropMaxPct">Rare drops</label>
+      <label for="rareDropMaxPct">Repeat rare drops</label>
       <select data-num id="rareDropMaxPct">
-        <option value="0">Only the first time</option>
-        <option value="0.5">Each time, if the chance is 0.5% or less</option>
-        <option value="1">Each time, if the chance is 1% or less</option>
-        <option value="2">Each time, if the chance is 2% or less</option>
-        <option value="5">Each time, if the chance is 5% or less</option>
+        <option value="0">Never</option>
+        <option value="0.5">0.5% or rarer</option>
+        <option value="1">1% or rarer</option>
+        <option value="2">2% or rarer</option>
+        <option value="5">5% or rarer</option>
       </select>
     </div>
-    <div class="muted note">Each time works for Thieving and Fishing.</div>
     <hr class="sep" />
-    <label class="check"><input data-option type="checkbox" id="pulseNotices" checked /> Blink the banner until I tap it</label>
+    <label class="check"><input data-option type="checkbox" id="pulseNotices" checked /> Blink until tapped</label>
   </details>
 
   <details class="box">
@@ -207,11 +202,10 @@
       <label for="timeStyle">Timers show</label>
       <select data-option id="timeStyle">
         <option value="left">Time left (1h 20m)</option>
-        <option value="clock">Time of day they end (21:40)</option>
+        <option value="clock">End time (21:40)</option>
       </select>
     </div>
-    <div class="muted note">Timers over 24 hours always show the time left.</div>
-    <label class="check"><input data-option type="checkbox" id="showIcon" checked /> Icon above a single timer (without it, the numbers are bigger)</label>
+    <label class="check"><input data-option type="checkbox" id="showIcon" checked /> Show icon</label>
     <div class="row">
       <label for="accent">Frame</label>
       <select data-option id="accent">
@@ -227,16 +221,15 @@
       <label for="font">Font</label>
       <select data-option id="font">
         <option value="">Normal</option>
-        <option value="mono">Typewriter (Noto Sans Mono)</option>
+        <option value="mono">Monospace</option>
       </select>
     </div>
   </details>
 
   <details class="box" open>
     <summary>Tapping and holding</summary>
-    <label class="check"><input data-option type="checkbox" id="holdStarts" checked /> Hold to start Melvor when it is closed</label>
-    <div class="muted note"><b>Key:</b> tap to clear a banner or a warning. Hold for half a second to clear them all.<br/>
-      <b>Dial:</b> tap the strip to clear a banner or a warning. Press the knob, or hold the strip, to clear them all. Only holding the strip starts Melvor, not the knob.</div>
+    <label class="check"><input data-option type="checkbox" id="holdStarts" checked /> Hold to start Melvor</label>
+    <div class="muted note">Tap clears one banner or warning. Holding, or pressing the knob, clears all.</div>
   </details>
 
 <script>
