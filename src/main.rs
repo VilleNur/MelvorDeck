@@ -200,6 +200,11 @@ fn ready_plots(farm: &Value) -> Option<(String, bool)> {
     Some((format!("{n}{}", if more { "+" } else { "" }), n == 1 && !more))
 }
 
+/// Empty plots, if they are wanted.
+fn empty_plots(farm: &Value, cfg: &Config) -> Option<u64> {
+    farm["EmptyCount"].as_u64().filter(|n| *n > 0 && cfg.empty_plots)
+}
+
 #[derive(Clone, Debug)]
 struct Anchor {
     tag: String,
@@ -216,6 +221,8 @@ struct CountdownTrack {
     active_drains: HashMap<String, Anchor>,
     /// Which of the drains are potions. The activity goes on without those.
     potions: HashSet<String>,
+    /// Those the activity can do without, such as bait.
+    optional: HashSet<String>,
     /// Timers stand still from here on, because a closed game does.
     until: Option<f64>,
 }
@@ -319,7 +326,10 @@ impl CountdownTrack {
                     }
                 }
                 self.active_drains.retain(|k, _| seen.contains(k));
-                self.potions = arr.iter().filter(|d| d["Potion"] == true).filter_map(|d| d["Name"].as_str()).map(String::from).collect();
+                let marked =
+                    |mark: &str| arr.iter().filter(|d| d[mark] == true).filter_map(|d| d["Name"].as_str()).map(String::from).collect();
+                self.potions = marked("Potion");
+                self.optional = marked("Optional");
             } else {
                 self.active_drains.clear();
             }
@@ -363,7 +373,7 @@ impl CountdownTrack {
 
     /// The activity stops for lack of a material before the next level.
     fn level_out_of_reach(&self, data: &Value, now: u64) -> bool {
-        let stops = self.active_drains_list(data, now).into_iter().find(|(name, _)| !self.is_potion(name));
+        let stops = self.active_drains_list(data, now).into_iter().find(|(name, _)| !self.is_potion(name) && !self.optional.contains(name));
         matches!((stops, self.remaining("level", now)), (Some((_, stop)), Some(level)) if stop < level)
     }
 
@@ -375,6 +385,15 @@ impl CountdownTrack {
 
     fn eta(&self, t: f64, now: u64, cfg: &Config) -> String {
         self.end(t, now, cfg).unwrap_or_else(|| format_eta(t))
+    }
+
+    /// For something that runs out.
+    fn stock(&self, t: f64, now: u64, cfg: &Config) -> String {
+        if t > 0.0 { self.eta(t, now, cfg) } else { "Out".into() }
+    }
+
+    fn stock_compact(&self, t: f64, now: u64, cfg: &Config) -> String {
+        if t > 0.0 { self.eta_compact(t, now, cfg) } else { "Out".into() }
     }
 
     fn eta_compact(&self, t: f64, now: u64, cfg: &Config) -> String {
@@ -565,6 +584,7 @@ struct Config {
     alert_sound: String,
     sound_on_banner: bool,
     alert_farming_ready: bool,
+    empty_plots: bool,
     alert_ranch_attention: bool,
     ranch_petting: bool,
     /// Maintenance at or below this many percent needs a repair. 0: never mind.
@@ -581,7 +601,6 @@ struct Config {
     food_warn_sec: f64,
     money_warn_sec: f64,
     show_icon: bool,
-    large_text: bool,
 }
 
 impl Config {
@@ -640,6 +659,7 @@ impl Config {
             alert_sound: s["alertSound"].as_str().unwrap_or("off").to_string(),
             sound_on_banner: b("soundOnBanner", false),
             alert_farming_ready: b("alertFarmingReady", true),
+            empty_plots: b("emptyPlots", false),
             alert_ranch_attention: b("alertRanchAttention", true),
             ranch_petting: b("ranchPetting", false),
             ranch_maint_pct: f("ranchMaintPct", 0.0, 100.0),
@@ -655,7 +675,6 @@ impl Config {
             food_warn_sec: f("foodWarnHours", 6.0, 168.0) * 3600.0,
             money_warn_sec: f("moneyWarnHours", 12.0, 168.0) * 3600.0,
             show_icon: b("showIcon", true),
-            large_text: b("largeText", true),
         }
     }
 
@@ -790,7 +809,6 @@ enum Scene {
         overlay: Option<AlertOverlay>,
         page: Option<(usize, usize)>,
         show_icon: bool,
-        large_text: bool,
     },
     Overview {
         rows: Vec<OverviewRow>,
@@ -866,6 +884,12 @@ fn truncate_plain(s: &str, max: usize) -> String {
 
 fn label(s: &str, max: usize) -> String {
     xml_escape(&truncate_plain(s, max))
+}
+
+/// How many letters of a row's label fit before its value, which is right-aligned in a fixed-width font.
+fn label_room(left: f64, right: f64, label_size: f64, value: &str, value_size: f64) -> usize {
+    let value_width = value.chars().count() as f64 * value_size * 0.6;
+    ((right - left - value_width - 4.0) / (label_size * 0.62)).max(3.0) as usize
 }
 
 fn wrap_two_lines_plain(s: &str, max_per_line: usize) -> (String, Option<String>) {
@@ -1031,7 +1055,6 @@ fn scene_has_urgent_border(scene: &Scene) -> bool {
 fn apply_font(svg: String, settings: &Value) -> String {
     let font = match settings["font"].as_str() {
         Some("mono") => "Noto Sans Mono",
-        Some("sans") => "Noto Sans",
         _ => return svg,
     };
     svg.replace("font-family=\"Noto Sans,", &format!("font-family=\"{font},"))
@@ -1061,110 +1084,38 @@ fn finalize_strip_svg(mut svg: String, scene: &Scene, settings: &Value) -> Strin
 
 fn render_key(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon, large_text } => {
+        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon } => {
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
             let vlen = value.chars().count();
             let (header_y, value_y, div_y, detail_y, vfs, hfs, dfs) = if *show_icon {
                 let vfs = match vlen {
-                    0..=4 => {
-                        if *large_text {
-                            42
-                        } else {
-                            38
-                        }
-                    }
-                    5 => {
-                        if *large_text {
-                            39
-                        } else {
-                            36
-                        }
-                    }
-                    6 => {
-                        if *large_text {
-                            33
-                        } else {
-                            30
-                        }
-                    }
-                    7 => {
-                        if *large_text {
-                            29
-                        } else {
-                            27
-                        }
-                    }
+                    0..=4 => 42,
+                    5 => 39,
+                    6 => 33,
+                    7 => 29,
                     8 => 25,
                     _ => 22,
                 };
-                let hfs = if *large_text { 16 } else { 15 };
+                let hfs = 16;
                 let dfs = match detail.chars().count() {
-                    0..=9 => {
-                        if *large_text {
-                            20
-                        } else {
-                            18
-                        }
-                    }
-                    10..=12 => {
-                        if *large_text {
-                            17
-                        } else {
-                            16
-                        }
-                    }
+                    0..=9 => 20,
+                    10..=12 => 17,
                     _ => 15,
                 };
                 (47, 79, 102, 120, vfs, hfs, dfs)
             } else {
                 let vfs = match vlen {
-                    0..=4 => {
-                        if *large_text {
-                            46
-                        } else {
-                            42
-                        }
-                    }
-                    5 => {
-                        if *large_text {
-                            41
-                        } else {
-                            38
-                        }
-                    }
-                    6 => {
-                        if *large_text {
-                            34
-                        } else {
-                            32
-                        }
-                    }
-                    7 => {
-                        if *large_text {
-                            29
-                        } else {
-                            27
-                        }
-                    }
+                    0..=4 => 46,
+                    5 => 41,
+                    6 => 34,
+                    7 => 29,
                     8 => 25,
                     _ => 22,
                 };
-                let hfs = if *large_text { 18 } else { 16 };
+                let hfs = 18;
                 let dfs = match detail.chars().count() {
-                    0..=9 => {
-                        if *large_text {
-                            21
-                        } else {
-                            19
-                        }
-                    }
-                    10..=12 => {
-                        if *large_text {
-                            18
-                        } else {
-                            16
-                        }
-                    }
+                    0..=9 => 21,
+                    10..=12 => 18,
                     _ => 15,
                 };
                 (30, 72, 100, 119, vfs, hfs, dfs)
@@ -1201,7 +1152,6 @@ fn render_key(scene: &Scene) -> String {
                     overlay: overlay.clone(),
                     page: *page,
                     show_icon: true,
-                    large_text: true,
                 });
             }
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
@@ -1290,7 +1240,6 @@ fn render_key(scene: &Scene) -> String {
                             let sep_y = y - 15;
                             body.push_str(&format!(r##"<path d="M12 {sep_y}H132" stroke="#223149" stroke-width="1"/>"##));
                         }
-                        let lbl = label(&row.label, 7);
                         let val = label(&row.value, 7);
                         let val_fill = if row.highlight { row.color } else { "#ffffff" };
                         let val_fs = match row.value.chars().count() {
@@ -1298,6 +1247,7 @@ fn render_key(scene: &Scene) -> String {
                             6 => 15,
                             _ => 14,
                         };
+                        let lbl = label(&row.label, label_room(18.0, 133.0, 13.0, &row.value, val_fs.into()).min(7));
                         body.push_str(&format!(
                             r##"<rect x="10" y="{bar_y}" width="4" height="20" rx="2" fill="{}"/>
     <text x="18" y="{y}" dy="0.32em" text-anchor="start" font-size="13" fill="#eaf1fa">{lbl}</text>
@@ -1368,30 +1318,12 @@ fn render_key(scene: &Scene) -> String {
 
 fn render_strip(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon, large_text } => {
+        Scene::Single { header, value, detail, color, glyph, overlay, page, show_icon } => {
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
             let vfs = match value.chars().count() {
-                0..=5 => {
-                    if *large_text {
-                        38
-                    } else {
-                        34
-                    }
-                }
-                6 => {
-                    if *large_text {
-                        34
-                    } else {
-                        31
-                    }
-                }
-                7..=8 => {
-                    if *large_text {
-                        30
-                    } else {
-                        27
-                    }
-                }
+                0..=5 => 38,
+                6 => 34,
+                7..=8 => 30,
                 _ => 24,
             };
             let header = label(header, 14);
@@ -1428,7 +1360,6 @@ fn render_strip(scene: &Scene) -> String {
                     overlay: overlay.clone(),
                     page: *page,
                     show_icon: true,
-                    large_text: true,
                 });
             }
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
@@ -1446,8 +1377,8 @@ fn render_strip(scene: &Scene) -> String {
                     let sep_y = (ys[i - 1] + y) / 2;
                     body.push_str(&format!(r##"<path d="M12 {sep_y}H188" stroke="#223149" stroke-width="1"/>"##));
                 }
-                let lbl = label(&row.label, lmax);
                 let val = label(&row.value_wide, 9);
+                let lbl = label(&row.label, lmax.min(label_room(18.0, 190.0, lfs.into(), &row.value_wide, vfs.into())));
                 let val_fill = if row.highlight { row.color } else { "#ffffff" };
                 let pin_mark = if row.pinned { "·" } else { "" };
                 body.push_str(&format!(
@@ -1537,6 +1468,14 @@ fn active_notices(data: &Value, dismissed: &HashSet<NoticeId>, cfg: &Config) -> 
     out
 }
 
+/// The game has several currencies. The usual one has a short name.
+fn currency(data: &Value) -> &str {
+    match data["money"]["Currency"].as_str() {
+        None | Some("" | "Gold Pieces") => "GP",
+        Some(other) => other,
+    }
+}
+
 fn view_has_data(view: View, data: &Value) -> bool {
     match view {
         View::Farming => data["farming"].is_object() || data["wine"].is_object(),
@@ -1613,8 +1552,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     pin_order: 0,
                     sort_key: t,
                     label: name,
-                    value: track.eta_compact(t, now, cfg),
-                    value_wide: track.eta(t, now, cfg),
+                    value: track.stock_compact(t, now, cfg),
+                    value_wide: track.stock(t, now, cfg),
                     color: if warn { "#ff7b72" } else { "#ffcc72" },
                     highlight: warn,
                 });
@@ -1628,8 +1567,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         pin_order: 0,
                         sort_key: t,
                         label: name,
-                        value: track.eta_compact(t, now, cfg),
-                        value_wide: track.eta(t, now, cfg),
+                        value: track.stock_compact(t, now, cfg),
+                        value_wide: track.stock(t, now, cfg),
                         color: if warn { "#ff7b72" } else { "#ffcc72" },
                         highlight: warn,
                     });
@@ -1747,6 +1686,18 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
     // 2: Farming
     if cfg.ov_farming != OverviewMode::Off && data["farming"].is_object() {
         let is_pin = cfg.ov_farming == OverviewMode::Pin;
+        if let Some(n) = empty_plots(&data["farming"], cfg) {
+            push(OverviewRow {
+                pinned: false,
+                pin_order: 2,
+                sort_key: 0.0,
+                label: "Plots".into(),
+                value: format!("{n} empty"),
+                value_wide: format!("{n} empty"),
+                color: "#7ee787",
+                highlight: true,
+            });
+        }
         if let Some((ready, _)) = ready_plots(&data["farming"]) {
             push(OverviewRow {
                 pinned: is_pin,
@@ -1795,8 +1746,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pin_order: 3,
                 sort_key: t,
                 label: item.to_string(),
-                value: track.eta_compact(t, now, cfg),
-                value_wide: track.eta(t, now, cfg),
+                value: track.stock_compact(t, now, cfg),
+                value_wide: track.stock(t, now, cfg),
                 color: if warn { "#ff7b72" } else { "#d2a8ff" },
                 highlight: warn,
             });
@@ -1842,8 +1793,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     pin_order: 4,
                     sort_key: t,
                     label: food.to_string(),
-                    value: track.eta_compact(t, now, cfg),
-                    value_wide: track.eta(t, now, cfg),
+                    value: track.stock_compact(t, now, cfg),
+                    value_wide: track.stock(t, now, cfg),
                     color: if warn { "#ff7b72" } else { "#79c0ff" },
                     highlight: warn,
                 });
@@ -1871,9 +1822,9 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pinned: is_pin,
                 pin_order: 5,
                 sort_key: t,
-                label: "GP".into(),
-                value: track.eta_compact(t, now, cfg),
-                value_wide: track.eta(t, now, cfg),
+                label: currency(data).into(),
+                value: track.stock_compact(t, now, cfg),
+                value_wide: track.stock(t, now, cfg),
                 color: if warn { "#ff7b72" } else { "#f2cc60" },
                 highlight: warn,
             });
@@ -1883,7 +1834,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pinned: is_pin,
                 pin_order: 5,
                 sort_key: f64::MAX,
-                label: "GP net".into(),
+                label: format!("{} net", currency(data)),
                 value: r.clone(),
                 value_wide: r,
                 color: "#7ee787",
@@ -1894,7 +1845,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pinned: true,
                 pin_order: 5,
                 sort_key: f64::MAX,
-                label: "GP".into(),
+                label: currency(data).into(),
                 value: "OK".into(),
                 value_wide: "No drain".into(),
                 color: "#7ee787",
@@ -1944,7 +1895,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
 /// Every alert that applies now, the most urgent first.
 fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) -> Vec<Alert> {
     // While the game is closed there are only timers.
-    if cfg.alert_style == AlertStyle::Off || away(data) {
+    if away(data) {
         return Vec::new();
     }
     let mut candidates: Vec<Alert> = Vec::new();
@@ -1960,7 +1911,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "RUNS OUT".into(),
-            value: track.eta(t, now, cfg),
+            value: track.stock(t, now, cfg),
             detail: res,
             glyph: Glyph::Gem,
         });
@@ -1976,7 +1927,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "WINE LOW".into(),
-            value: track.eta(t, now, cfg),
+            value: track.stock(t, now, cfg),
             detail: item.into(),
             glyph: Glyph::Wine,
         });
@@ -1992,7 +1943,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "FOOD LOW".into(),
-            value: track.eta(t, now, cfg),
+            value: track.stock(t, now, cfg),
             detail: item.into(),
             glyph: Glyph::Paw,
         });
@@ -2007,8 +1958,8 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             kind: "money",
             severity: Severity::Critical,
             eta_sec: t,
-            header: "GP LOW".into(),
-            value: track.eta(t, now, cfg),
+            header: if currency(data) == "GP" { "GP LOW".into() } else { "MONEY LOW".into() },
+            value: track.stock(t, now, cfg),
             detail: format!("{} net", format_rate(net)),
             glyph: Glyph::Coin,
         });
@@ -2096,7 +2047,6 @@ fn build_scene(
                 overlay: ov,
                 page,
                 show_icon: cfg.show_icon,
-                large_text: cfg.large_text,
             }
         };
 
@@ -2158,7 +2108,7 @@ fn build_scene(
                     track.supply(data, now, cfg).filter(|(name, _)| !track.is_potion(name) || !data["astrology"].is_object())
                 {
                     let color = if cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec { cfg.crit_color.as_str() } else { "#ffcc72" };
-                    single("RUNS OUT", &track.eta(t, now, cfg), &res, color, Glyph::Gem, overlay, page)
+                    single("RUNS OUT", &track.stock(t, now, cfg), &res, color, Glyph::Gem, overlay, page)
                 } else if data["astrology"].is_object() {
                     let astro = &data["astrology"];
                     let cname = astro["Constellation"].as_str().unwrap_or("Astrology");
@@ -2224,22 +2174,26 @@ fn build_scene(
                 && cfg.wine_warn_sec > 0.0
                 && t <= cfg.wine_warn_sec
             {
-                return single("WINE LOW", &track.eta(t, now, cfg), wine_item, &cfg.crit_color, Glyph::Wine, overlay, page);
+                return single("WINE LOW", &track.stock(t, now, cfg), wine_item, &cfg.crit_color, Glyph::Wine, overlay, page);
             }
             if let Some((ready, one)) = ready_plots(&data["farming"]) {
                 let val = format!("{ready} plot{}", if one { "" } else { "s" });
-                let detail = wine_t.map(|t| format!("Wine {}", track.eta(t, now, cfg))).unwrap_or_else(|| "Harvest crops".into());
+                let detail = wine_t.map(|t| format!("Wine {}", track.stock(t, now, cfg))).unwrap_or_else(|| "Harvest crops".into());
                 return single("FARM READY", &val, &detail, &cfg.attn_color, Glyph::Leaf, overlay, page);
+            }
+            if let Some(n) = empty_plots(&data["farming"], cfg) {
+                let detail = next_t.map(|t| format!("Crop {}", track.eta(t, now, cfg))).unwrap_or_else(|| "Plant crops".into());
+                return single("EMPTY PLOTS", &n.to_string(), &detail, "#7ee787", Glyph::Leaf, overlay, page);
             }
             if let Some(t) = wine_t {
                 let detail = if let Some(ft) = next_t { format!("Crop {}", track.eta(ft, now, cfg)) } else { wine_item.to_string() };
-                return single("WINE", &track.eta(t, now, cfg), &detail, "#d2a8ff", Glyph::Wine, overlay, page);
+                return single("WINE", &track.stock(t, now, cfg), &detail, "#d2a8ff", Glyph::Wine, overlay, page);
             }
             if let Some(ft) = next_t {
                 let detail = if next_crop.is_empty() { "Next harvest" } else { next_crop };
                 return single("FARMING", &track.eta(ft, now, cfg), detail, "#7ee787", Glyph::Leaf, overlay, page);
             }
-            single("FARMING", "All clear", "No crops", "#7ee787", Glyph::Leaf, overlay, page)
+            single("FARMING", "All clear", "No harvest", "#7ee787", Glyph::Leaf, overlay, page)
         }
         View::Ranching => {
             let ranch = &data["ranching"];
@@ -2257,8 +2211,8 @@ fn build_scene(
                 let color = if cfg.money_warn_sec > 0.0 && mt <= cfg.money_warn_sec { cfg.crit_color.as_str() } else { "#f2cc60" };
                 let net = data["money"]["NetPerHour"].as_f64().unwrap_or(0.0);
                 return single(
-                    "GP RUNS OUT",
-                    &track.eta(mt, now, cfg),
+                    if currency(data) == "GP" { "GP RUNS OUT" } else { "RUNS OUT" },
+                    &track.stock(mt, now, cfg),
                     &format!("{} net", format_rate(net)),
                     color,
                     Glyph::Coin,
@@ -2269,15 +2223,15 @@ fn build_scene(
             if let Some(ft) = food_t {
                 let color = if cfg.food_warn_sec > 0.0 && ft <= cfg.food_warn_sec { cfg.crit_color.as_str() } else { "#79c0ff" };
                 let detail = if let Some(net) = data["money"]["NetPerHour"].as_f64() {
-                    format!("GP {}", format_rate(net))
+                    if currency(data) == "GP" { format!("GP {}", format_rate(net)) } else { format!("{} net", format_rate(net)) }
                 } else {
                     food_item.to_string()
                 };
-                return single("RANCH FOOD", &track.eta(ft, now, cfg), &detail, color, Glyph::Paw, overlay, page);
+                return single("RANCH FOOD", &track.stock(ft, now, cfg), &detail, color, Glyph::Paw, overlay, page);
             }
             if let Some(net) = data["money"]["NetPerHour"].as_f64() {
                 let detail = format!("{} net", format_rate(net));
-                return single("RANCH GP", "Covered", &detail, "#7ee787", Glyph::Coin, overlay, page);
+                return single("RANCH MONEY", "Covered", &detail, "#7ee787", Glyph::Coin, overlay, page);
             }
             single("RANCHING", "All good", "Enclosures", "#79c0ff", Glyph::Paw, overlay, page)
         }
@@ -3124,6 +3078,67 @@ mod tests {
         assert!(!wants(json!({"holdStarts": false}), "touchTap", json!({"hold": true})));
         assert!(!wants(json!({}), "touchTap", json!({"hold": false})));
         assert!(!wants(json!({}), "dialDown", json!({})));
+    }
+
+    #[test]
+    fn empty_plots_show_only_when_asked_for_and_never_warn() {
+        let mut data = reading(1_000_000, 5_000.0, &[]);
+        data["farming"] = json!({"ReadyCount": 0, "EmptyCount": 2});
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, 1_000_100);
+        let rows = |s: Value| -> Vec<String> {
+            overview_rows(&data, &track, 1_000_100, &Config::from(&s), 4).into_iter().map(|r| format!("{} {}", r.label, r.value)).collect()
+        };
+        assert_eq!(rows(json!({})), ["Dough 1h23m"]);
+        assert_eq!(rows(json!({"emptyPlots": true})), ["Plots 2 empty", "Dough 1h23m"]);
+        assert!(current_alerts(&data, &track, 1_000_100, &Config::from(&json!({"emptyPlots": true}))).is_empty());
+    }
+
+    #[test]
+    fn a_level_is_in_reach_without_bait() {
+        let mut data = reading(1_000_000, 300.0, &[]);
+        data["reading"]["LevelSeconds"] = json!(2000.0);
+        data["activeDrains"] = json!([{"Name": "Worm", "Seconds": 300.0, "Optional": true}]);
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, 1_000_100);
+        assert!(!track.level_out_of_reach(&data, 1_000_100));
+        data["at"] = json!(1_001_000);
+        data["activeDrains"][0]["Optional"] = Value::Null;
+        track.ingest(&data, 1_001_100);
+        assert!(track.level_out_of_reach(&data, 1_001_100));
+    }
+
+    #[test]
+    fn what_has_run_out_says_so_and_money_has_its_name() {
+        let mut data = reading(1_000_000, 300.0, &[]);
+        data["money"] = json!({"Currency": "Slayer Coins", "NetPerHour": -10.0, "Seconds": 600.0});
+        let mut last = seen(data);
+        let now = 1_000_000 + 3_600_000;
+        let data = last.follow(None, now);
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, now);
+        let rows: Vec<_> =
+            overview_rows(&data, &track, now, &Config::from(&json!({})), 4).into_iter().map(|r| (r.label, r.value)).collect();
+        assert_eq!(rows, [("Dough".to_string(), "Out".to_string()), ("Slayer Coins".into(), "Out".into())]);
+    }
+
+    #[test]
+    fn warnings_without_a_sign_still_sound() {
+        let mut track = CountdownTrack::default();
+        let mut k = Key::new(json!("k"), "Keypad".into(), json!({"alertStyle": "off"}));
+        round(&mut k, &mut track, &reading(10_000, 1_000.0, &[]), 10_000);
+        let (scene, sound) = round(&mut k, &mut track, &reading(11_000, 700.0, &[]), 11_000);
+        assert!(!scene_has_urgent_border(&scene));
+        let later = round(&mut k, &mut track, &reading(12_000, 700.0, &[]), 12_000).1;
+        let last = round(&mut k, &mut track, &reading(13_000, 700.0, &[]), 13_000).1;
+        assert!(sound || later || last);
+    }
+
+    #[test]
+    fn long_names_leave_room_for_the_time() {
+        assert_eq!(label_room(18.0, 190.0, 17.0, "10:21", 23.0), 9);
+        assert_eq!(label_room(18.0, 133.0, 13.0, "22h13m", 15.0), 7);
+        assert_eq!(label_room(18.0, 60.0, 13.0, "22h13m", 15.0), 3);
     }
 
     #[test]

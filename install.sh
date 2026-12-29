@@ -24,7 +24,6 @@ done
 game=${GAME_DIR:-"$HOME/.local/share/Steam/steamapps/common/Melvor Idle 2"}
 name=data_MelvorModLoader_linuxbsd_x86_64
 launch="$HOME/.local/share/melvordeck/guard.py"
-before="$HOME/.local/share/melvordeck/game" # the modded copy of the game that was used until 0.7
 plugins="${XDG_CONFIG_HOME:-$HOME/.config}/opendeck/plugins"
 id=dev.deckplugins.melvor2.sdPlugin
 
@@ -47,7 +46,7 @@ if [[ -f $given ]]; then
 elif [[ -n $given ]]; then
 	loader=$(readlink -f "$given")
 elif [[ ! -f $game/$name/MelvorModLoader.dll || ! -f $game/override.cfg ]]; then
-	loader=$before
+	loader=$game # not there, so this stops below
 fi
 if [[ -n $loader ]]; then
 	[[ -f $loader/$name/MelvorModLoader.dll && -f $loader/override.cfg ]] ||
@@ -79,9 +78,6 @@ if [[ -n $loader ]]; then
 	install -m644 "$loader/override.cfg" "$game/override.cfg"
 fi
 install -Dm644 build/MelvorDeck/MelvorDeck.dll "$game/mods/MelvorDeck/MelvorDeck.dll"
-for f in hotkeys.json MelvorDeck/settings.json; do
-	if [[ -f $before/mods/$f && ! -e $game/mods/$f ]]; then install -m644 "$before/mods/$f" "$game/mods/$f"; fi
-done
 install -Dm755 safeguards/guard.py "$launch"
 mkdir -p "$plugins"
 swap "build/$id" "$plugins/$id"

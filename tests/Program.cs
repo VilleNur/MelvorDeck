@@ -75,6 +75,25 @@ twice.Spend("Dough", 100, -10);
 twice.Spend("Dough", 50, -10);
 Check(twice.Drains(4) is { Count: 1 } one && one[0].Seconds == 300, "same name twice keeps the soonest");
 
+static PlotReading Plot(string? crop, double? sec = null, bool ready = false, bool self = false, bool tree = false) => new(crop, ready, sec, self, tree);
+var farm = Calculators.Farming([Plot("Oak", 10, tree: true), Plot("Carrot", 20, self: true), Plot("Apple", 90), Plot("Potato", 60), Plot(null)])!;
+Check(farm is { ReadyCount: 0, NextSeconds: 60, NextCrop: "Potato", EmptyCount: 1, Attention: false }, "the next crop is one to harvest by hand");
+Check(Calculators.Farming([Plot("Carrot", 20, self: true), Plot("Oak", 10, tree: true)]) is { NextSeconds: null, ReadyCount: 0, EmptyCount: 0 }, "nothing to wait for when the game harvests");
+Check(Calculators.Farming([Plot("Carrot", ready: true, self: true)]) is { ReadyCount: 1, Attention: true }, "a crop left standing is ready, also with auto-harvest");
+Check(Calculators.Farming([]) == null, "no plots, no farming");
+
+var pay = new IncomeMemory<string>();
+Dictionary<string, double> none1 = [], thieving = new() { ["GP"] = 42_000 }, mining = new() { ["GP"] = 5_000 };
+Check(pay.Rates(true, 0, none1, 1_000) == null, "income isn't known at the start");
+Check(pay.Rates(true, 60, thieving, 60_000) == thieving && pay.Rates(true, 0, none1, 61_000) == thieving, "a new activity keeps the last income at first");
+Check(pay.Rates(true, 45, mining, 106_000) == mining, "until its own is known");
+Check(pay.Rates(true, 0, none1, 285_999) == mining && pay.Rates(true, 0, none1, 286_000) == none1, "but not for longer than three minutes");
+Check(pay.Rates(false, 0, none1, 290_000) == none1 && pay.Rates(true, 0, none1, 291_000) == none1, "no income while idle");
+
+var baited = new Estimate(60);
+baited.Spend("Worm", 10, -10, optional: true);
+Check(baited.Drains(4) is { Count: 1 } bait && bait[0] is { Optional: true, Potion: null }, "bait is marked as optional");
+
 var potion = new Estimate(60);
 potion.Spend("Cooking Potion", 10, -10, potion: true);
 Check(potion.Result("Cooking").Seconds == null, "a potion alone doesn't stop the activity");

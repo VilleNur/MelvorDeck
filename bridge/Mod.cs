@@ -29,6 +29,9 @@ public sealed class Mod : IMod
     private SettingsWindow? _window;
     private Game? _hookedGame;
     private (Game? Of, HashSet<Item> Items) _potions = (null, []);
+    private readonly IncomeMemory<Currency> _income = new();
+    private readonly HashSet<string> _failing = [];
+    private Action<string> _log = _ => { };
     private ThievingActionComponent? _hookedThieving;
     private FishingActionComponent? _hookedFishing;
     private SlayerTasksComponent? _hookedSlayer;
@@ -37,6 +40,7 @@ public sealed class Mod : IMod
 
     public void OnLoad(ModContext ctx)
     {
+        _log = ctx.Log;
         var runtime = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
         if (runtime == null || !Path.IsPathFullyQualified(runtime) || !Directory.Exists(runtime))
         {
@@ -150,6 +154,8 @@ public sealed class Mod : IMod
             _hookedSlayer.TaskCompleted -= OnSlayerTaskCompleted;
             _hookedSlayer = null;
         }
+        _potions = (null, []);
+        _income.Clear();
         _notices.Clear();
         _lastAstroConstellation = null;
         _lastAstroMaxed = false;
@@ -303,14 +309,30 @@ public sealed class Mod : IMod
         catch { }
     }
 
+    /// <summary>A game update can break one kind of reading. The others go on without it.</summary>
+    private void Part(string name, Action read)
+    {
+        try
+        {
+            read();
+            if (_failing.Remove(name)) _log($"Reading {name} works again.");
+        }
+        catch (Exception ex)
+        {
+            if (_failing.Add(name)) _log($"Can't read {name}: {ex.GetType().Name} in {ex.TargetSite?.Name}");
+        }
+    }
+
     private Payload Capture()
     {
         var game = GameAccess.CurrentGame;
-        SyncHooks(game);
+        Part("events", () => SyncHooks(game));
         if (game is not { IsSaveLoaded: true }) return new(new("menu"));
 
-        var activeCurrencyPerHour = new Dictionary<Currency, double>();
-        var (reading, activeDrains) = CaptureActive(game, activeCurrencyPerHour);
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var active = new Activity(new("unsupported"), Earning: true);
+        Part("the activity", () => active = CaptureActive(game));
+        var income = _income.Rates(active.Earning, active.IncomeSeconds, active.Income ?? [], nowMs);
 
         WineReading? wine = null;
         FarmingReading? farming = null;
@@ -318,15 +340,15 @@ public sealed class Mod : IMod
         MoneyReading? money = null;
         AstrologyReading? astrology = null;
 
-        try { CaptureFarmingAndWine(game, out farming, out wine); } catch { }
-        try { CaptureRanchingAndMoney(game, activeCurrencyPerHour, out ranching, out money); } catch { }
-        try { astrology = CaptureAstrology(game); } catch { }
+        Part("farming", () => farming = CaptureFarming(game));
+        Part("wine", () => wine = CaptureWine(game));
+        Part("ranching", () => CaptureRanchingAndMoney(game, income, out ranching, out money));
+        Part("astrology", () => astrology = CaptureAstrology(game));
 
         // How long the game makes progress while it is closed.
         double? offlineMax = null;
-        try { offlineMax = game.OfflineProgress.Component.MaxOfflineTime / 1000.0; } catch { }
+        Part("the offline limit", () => offlineMax = OfflineMax(game));
 
-        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (astrology != null)
         {
             if (_lastAstroConstellation == astrology.Constellation && !_lastAstroMaxed && astrology.IsMaxed && !game.Flags.IsOffline && !GameAccess.IsComputingOffline)
@@ -342,13 +364,25 @@ public sealed class Mod : IMod
             _lastAstroMaxed = false;
         }
 
-        return new(reading, wine, farming, ranching, money, astrology, _notices.Snapshot(nowMs), activeDrains, offlineMax);
+        return new(active.Reading, wine, farming, ranching, money, astrology, _notices.Snapshot(nowMs), active.Drains, offlineMax);
     }
 
-    private (Reading Reading, IReadOnlyList<DrainItem>? ActiveDrains) CaptureActive(Game game, Dictionary<Currency, double> currencyRatesPerHour)
+    // On its own, so that Part can catch it if the game no longer has these.
+    private static double OfflineMax(Game game) => game.OfflineProgress.Component.MaxOfflineTime / 1000.0;
+
+    /// <param name="Earning">Something is being done, so there may be an income.</param>
+    /// <param name="IncomeSeconds">How long the income has been measured.</param>
+    private readonly record struct Activity(
+        Reading Reading,
+        IReadOnlyList<DrainItem>? Drains = null,
+        bool Earning = false,
+        Dictionary<Currency, double>? Income = null,
+        double IncomeSeconds = 0);
+
+    private Activity CaptureActive(Game game)
     {
         var action = game.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted);
-        if (action == null) return (new("idle"), null);
+        if (action == null) return new(new("idle"));
         var skill = action.Entity.DisplayName.Text;
         TrackerComponent? tracker = action.Entity switch
         {
@@ -356,13 +390,16 @@ public sealed class Mod : IMod
             ITrackedEntity entity => entity.Tracker,
             _ => null
         };
-        if (tracker == null) return (new("unsupported", skill), null);
-        if (tracker.IsPaused) return (new("paused", skill), null);
-        if (tracker.ActionDescription == null || tracker.Periods.Count == 0) return (new("waiting", skill), null);
+        if (tracker == null) return new(new("unsupported", skill));
+        if (tracker.IsPaused) return new(new("paused", skill));
+        if (tracker.ActionDescription == null || tracker.Periods.Count == 0) return new(new("waiting", skill), Earning: true);
 
         var bankWindow = SelectWindow(tracker, isExperience: false, _settings.UseAutoLongestWindow);
         var xpWindow = SelectWindow(tracker, isExperience: true, _settings.UseAutoLongestWindow);
-        if (bankWindow == null && xpWindow == null) return (new("waiting", skill), null);
+        if (bankWindow == null && xpWindow == null) return new(new("waiting", skill), Earning: true);
+
+        var currencyRatesPerHour = new Dictionary<Currency, double>();
+        Part("potions", () => FindPotions(game));
 
         var bankEst = bankWindow is { } bw ? new Estimate(bw.DurationSec) : new Estimate(0);
         if (bankWindow is { } b)
@@ -373,7 +410,10 @@ public sealed class Mod : IMod
                 foreach (var (item, samples) in b.Period.Items)
                 {
                     double net = Sum(samples, b.Start, b.End);
-                    if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), inventory.GetQuantity(item), net);
+                    if (net >= 0) continue;
+                    bool bait = false;
+                    Part("bait", () => bait = IsBait(item));
+                    bankEst.Spend(item.DisplayName.GetPluralText(1), inventory.GetQuantity(item), net, optional: bait);
                 }
             if (wallet != null)
                 foreach (var (currency, samples) in b.Period.Currencies)
@@ -386,7 +426,7 @@ public sealed class Mod : IMod
             foreach (var (item, samples) in b.Period.Equipables)
             {
                 double net = Sum(samples, b.Start, b.End);
-                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net, IsPotion(game, item));
+                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net, _potions.Items.Contains(item));
             }
         }
 
@@ -402,16 +442,16 @@ public sealed class Mod : IMod
 
         var br = bankEst.Result(skill);
         var xr = xpEst.Result(skill);
-        return (br with
+        return new(br with
         {
             LevelSkill = xr.LevelSkill,
             Target = xr.Target,
             LevelSeconds = xr.LevelSeconds
-        }, bankEst.Drains(4));
+        }, bankEst.Drains(4), Earning: true, currencyRatesPerHour, bankWindow?.DurationSec ?? 0);
     }
 
     /// <summary>What Herblore can brew. The items themselves aren't marked as potions.</summary>
-    private bool IsPotion(Game game, Item item)
+    private void FindPotions(Game game)
     {
         if (_potions.Of != game)
             _potions = (game, game.Entities.GetAllObjects().OfType<HerbloreEntity>()
@@ -420,8 +460,10 @@ public sealed class Mod : IMod
                 .SelectMany(recipe => recipe.Products)
                 .Select(product => product.Item)
                 .ToHashSet());
-        return _potions.Items.Contains(item);
     }
+
+    /// <summary>Fishing goes on without bait.</summary>
+    private static bool IsBait(Item item) => item.Capabilities.Contains<FishingBaitCapability>();
 
     private readonly record struct SampleWindow(IReadOnlyTrackerPeriod Period, int Start, int End, double DurationSec);
 
@@ -483,72 +525,36 @@ public sealed class Mod : IMod
             totalMajor: data.MajorNodes.Count);
     }
 
-    private static void CaptureFarmingAndWine(Game game, out FarmingReading? farmingReading, out WineReading? wineReading)
+    private static WineReading? CaptureWine(Game game)
     {
-        farmingReading = null;
-        wineReading = null;
         var farming = game.PassiveActionManager.PassiveActions.OfType<FarmingPassiveComponent>().FirstOrDefault();
-        if (farming == null) return;
+        return farming == null ? null : Calculators.Wine(farming.GetWineUsageEstimate().Select(kv => (
+            kv.Key.DisplayName.GetPluralText(1),
+            farming.Inventory.GetQuantity(kv.Key),
+            kv.Value
+        )));
+    }
 
-        var wineUsage = farming.GetWineUsageEstimate();
-        if (wineUsage.Count > 0)
+    private static FarmingReading? CaptureFarming(Game game)
+    {
+        var farming = game.PassiveActionManager.PassiveActions.OfType<FarmingPassiveComponent>().FirstOrDefault();
+        return farming == null ? null : Calculators.Farming(farming.ActivePlots.Values.Where(p => p.IsPurchased).Select(plot =>
         {
-            wineReading = Calculators.Wine(wineUsage.Select(kv => (
-                kv.Key.DisplayName.GetPluralText(1),
-                farming.Inventory.GetQuantity(kv.Key),
-                kv.Value
-            )));
-        }
-
-        int readyCount = 0;
-        double? nextManualSec = null;
-        string nextManualCrop = "";
-        double? nextAnySec = null;
-        string nextAnyCrop = "";
-        bool hasPurchased = false;
-
-        foreach (var plot in farming.ActivePlots.Values)
-        {
-            if (!plot.IsPurchased) continue;
-            hasPurchased = true;
-            if (plot.CanHarvest)
-            {
-                readyCount++;
-                continue;
-            }
-            var timer = plot.State.Timer;
-            if (timer is { IsRunning: true })
-            {
-                double remSec = Math.Max(0, timer.TicksLeft * Constants.TickInterval / 1000.0);
-                string crop = plot.PlantedRecipe?.Recipe.DisplayName.Text ?? "";
-                if (!plot.AutoHarvest && (nextManualSec == null || remSec < nextManualSec.Value))
-                {
-                    nextManualSec = remSec;
-                    nextManualCrop = crop;
-                }
-                if (nextAnySec == null || remSec < nextAnySec.Value)
-                {
-                    nextAnySec = remSec;
-                    nextAnyCrop = crop;
-                }
-            }
-        }
-
-        if (hasPurchased)
-        {
-            double? nextSec = nextManualSec ?? nextAnySec;
-            string nextCrop = nextManualSec != null ? nextManualCrop : nextAnyCrop;
-            farmingReading = new FarmingReading(
-                Attention: farming.RequiresAttention || readyCount > 0,
-                ReadyCount: readyCount,
-                NextSeconds: nextSec,
-                NextCrop: nextCrop);
-        }
+            var crop = plot.PlantedRecipe;
+            return new PlotReading(
+                Crop: crop?.Recipe.DisplayName.Text,
+                Ready: plot.CanHarvest,
+                Seconds: plot.State.Timer is { IsRunning: true } timer ? timer.TicksLeft * Constants.TickInterval / 1000.0 : null,
+                // As the game decides it: the crop itself may need something before it can be harvested automatically.
+                HarvestsItself: plot.AutoHarvest && (crop?.AutomationRequirements?.AreMet ?? true),
+                // Trees and such that only give bonuses.
+                NoHarvest: crop?.BonusesWhenGrown != null);
+        }));
     }
 
     private static void CaptureRanchingAndMoney(
         Game game,
-        Dictionary<Currency, double> activeCurrencyPerHour,
+        IReadOnlyDictionary<Currency, double>? activeCurrencyPerHour,
         out RanchingReading? ranchingReading,
         out MoneyReading? moneyReading)
     {
@@ -657,7 +663,8 @@ public sealed class Mod : IMod
             NextRebuySeconds: globalNextRebuySec,
             NextRebuyCost: globalNextRebuyCost);
 
-        if (spendPerHour.Count > 0)
+        // While the income isn't known, it would look as if there was none.
+        if (spendPerHour.Count > 0 && activeCurrencyPerHour != null)
         {
             moneyReading = Calculators.Money(spendPerHour.Select(kv =>
             {

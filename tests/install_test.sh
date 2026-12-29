@@ -7,9 +7,9 @@ trap 'rm -rf "$t"' EXIT
 name=data_MelvorModLoader_linuxbsd_x86_64
 export HOME="$t/home" XDG_CONFIG_HOME="$t/home/.config" PATH="$t/bin:$PATH"
 unset GAME_DIR
-game="$HOME/.local/share/Steam/steamapps/common/Melvor Idle 2" old="$HOME/.local/share/melvordeck/game"
+game="$HOME/.local/share/Steam/steamapps/common/Melvor Idle 2" old="$t/given"
 plugin="$XDG_CONFIG_HOME/opendeck/plugins/dev.deckplugins.melvor2.sdPlugin"
-mkdir -p "$t/bin" "$game" "$old/$name" "$old/mods/MelvorDeck" "$plugin"
+mkdir -p "$t/bin" "$game/mods" "$plugin"
 printf '#!/bin/sh\necho "$@" >> "%s/deck"\n' "$t" >"$t/bin/opendeck"
 printf '#!/bin/sh\nexit 0\n' >"$t/bin/pgrep"
 # The real game may be open during the tests: only programs in the made-up home folder count.
@@ -22,22 +22,21 @@ chmod +x "$t"/bin/*
 loader() { mkdir -p "$1/$name"; echo dll >"$1/$name/MelvorModLoader.dll"; echo "\"MelvorModLoader/$2\"" >"$1/$name/MelvorModLoader.deps.json"; echo 'project/assembly_name="MelvorModLoader"' >"$1/override.cfg"; }
 echo game >"$game/MelvorIdle2.x86_64"
 echo gone >"$plugin/old-file"
-echo '{"k":1}' >"$old/mods/hotkeys.json"
 run() { ./install.sh --no-build "$@" >"$t/out" 2>&1; }
 ok() { echo "OK   $1"; }
 bad() { echo "FAILED: $1" >&2; cat "$t/out" >&2; exit 1; }
 
-! run && grep -q -- --loader "$t/out" && [[ ! -e $game/mods ]] || bad "stops without a loader"
+! run && grep -q -- --loader "$t/out" && [[ ! -e $game/mods/MelvorDeck ]] || bad "stops without a loader"
 ok "stops without a loader"
 loader "$old" 0.3.2
-run --dry-run && [[ ! -e $game/mods && ! -e $game/override.cfg && -e $plugin/old-file ]] || bad "a dry run changes nothing"
+run --dry-run --loader "$old" && [[ ! -e $game/mods/MelvorDeck && ! -e $game/override.cfg && -e $plugin/old-file ]] || bad "a dry run changes nothing"
 ok "a dry run changes nothing"
-run || bad "first install"
+run --loader "$old" || bad "first install"
 cmp build/MelvorDeck/MelvorDeck.dll "$game/mods/MelvorDeck/MelvorDeck.dll" && diff -r "build/${plugin##*/}" "$plugin" &&
 	cmp safeguards/guard.py "$HOME/.local/share/melvordeck/guard.py" && [[ -x $HOME/.local/share/melvordeck/guard.py ]] &&
-	grep -q 0.3.2 "$game/$name/MelvorModLoader.deps.json" && grep -q k "$game/mods/hotkeys.json" &&
+	grep -q 0.3.2 "$game/$name/MelvorModLoader.deps.json" &&
 	[[ $(cat "$game/MelvorIdle2.x86_64") == game && -e $old/override.cfg ]] && grep -q "reload-plugin ${plugin##*/}" "$t/deck" || bad "first install"
-ok "first install takes the loader and key choices from the old copy"
+ok "first install with a loader's folder"
 echo '{"mine":1}' >"$game/mods/hotkeys.json"
 loader "$t/newer" 0.4.0; touch "$game/$name/left-over"
 (cd "$t/newer" && bsdtar --format zip -cf "$t/loader.zip" .)

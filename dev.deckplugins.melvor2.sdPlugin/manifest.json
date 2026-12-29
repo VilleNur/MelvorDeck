@@ -1,8 +1,8 @@
 {
   "Name": "Melvor Idle 2 Monitor",
-  "Description": "Unified Melvor Idle 2 OpenDeck key & dial: customizable 2–4 row sticky Overview, multi-ingredient timers, blinking urgent border alerts on all views, and pulsing drop/milestone banners.",
+  "Description": "Shows what needs you next in Melvor Idle 2: supplies, farming, wine and ranching, with warnings and banners. The timers go on while the game is closed.",
   "Author": "Ville",
-  "Version": "0.10.0",
+  "Version": "0.11.0",
   "CodePaths": {
     "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
   },
@@ -24,7 +24,7 @@
       "UUID": "dev.deckplugins.melvor2.monitor",
       "Name": "Unified Monitor",
       "Icon": "icons/plugin",
-      "Tooltip": "Key: tap to clear banner or cycle views, hold 0.5 s for Primary view. Dial: turn to flip views, tap strip to clear/next, press knob for Primary view.",
+      "Tooltip": "Key: tap to clear banner or cycle views, hold 0.5 s for the first view, or to start Melvor when it is closed. Dial: turn to flip views, tap the strip to clear or go on, press the knob for the first view.",
       "Controllers": [
         "Keypad",
         "Encoder"
@@ -42,7 +42,7 @@
           "Rotate": "Change view",
           "Push": "Primary view / Clear banners",
           "Touch": "Next view / Clear banner",
-          "LongTouch": "Primary view / Clear banners"
+          "LongTouch": "Primary view / Start Melvor"
         }
       },
       "PropertyInspectorPath": "pi/monitor.html"

@@ -54,7 +54,7 @@
     <hr class="sep" />
     <div class="muted" style="margin-bottom:4px"><b>Pin</b> = always at the top, also when far away · <b>Auto</b> = the soonest ones, within the hours above</div>
     <div class="row">
-      <label for="ovActive">Active supply</label>
+      <label for="ovActive">Supply / Astrology</label>
       <select data-ov id="ovActive" data-legacy="n4Active">
         <option value="pin">Pin (Always show)</option>
         <option value="auto" selected>Auto (Soonest)</option>
@@ -94,11 +94,27 @@
       </select>
     </div>
     <div class="row">
-      <label for="ovMoney">Auto-buy GP</label>
+      <label for="ovMoney">Ranch money</label>
       <select data-ov id="ovMoney" data-legacy="n4Money">
         <option value="pin">Pin (Always show)</option>
         <option value="auto" selected>Auto (Soonest)</option>
         <option value="off">Hide</option>
+      </select>
+    </div>
+  </details>
+
+  <details class="box" open>
+    <summary>Farming &amp; Ranching Reminders</summary>
+    <div class="muted" style="margin-bottom:4px">Ready crops and sick or hungry animals are shown already. These too, if you want:</div>
+    <label class="check"><input data-option type="checkbox" id="emptyPlots" /> Empty farm plots (shown only, no warning)</label>
+    <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Ranch animals that want petting</label>
+    <div class="row">
+      <label for="ranchMaintPct">Ranch maintenance</label>
+      <select data-num id="ranchMaintPct">
+        <option value="0">Don't mention it</option>
+        <option value="75">At 75% or less</option>
+        <option value="50">At 50% or less</option>
+        <option value="25">At 25% or less</option>
       </select>
     </div>
   </details>
@@ -113,7 +129,7 @@
         <option value="tint">Blinking border + tinted glow</option>
         <option value="takeover">Take over view (tap to peek)</option>
         <option value="dot">Corner dot only</option>
-        <option value="off">Off</option>
+        <option value="off">No sign (the sound still plays)</option>
       </select>
     </div>
     <div class="row">
@@ -160,17 +176,7 @@
     </div>
     <label class="check"><input data-option type="checkbox" id="soundOnBanner" /> Also play sound on popup drop/milestone banners</label>
     <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Alert when Farming crops are ready</label>
-    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Alert when Ranch animals are sick or hungry</label>
-    <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Ranching: also when animals want petting</label>
-    <div class="row">
-      <label for="ranchMaintPct">Ranch maintenance</label>
-      <select data-num id="ranchMaintPct">
-        <option value="0">Don't mention it</option>
-        <option value="75">At 75% or less</option>
-        <option value="50">At 50% or less</option>
-        <option value="25">At 25% or less</option>
-      </select>
-    </div>
+    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Alert about ranching: sick, hungry, and the reminders above</label>
     <div class="btn-row">
       <button type="button" class="btn" id="previewAlertBtn">Preview urgent alert (5 s)</button>
     </div>
@@ -189,7 +195,7 @@
       <div class="inline"><input data-num type="number" id="foodWarnHours" min="0" max="168" value="6" /><span class="muted">hours</span></div>
     </div>
     <div class="row">
-      <label for="moneyWarnHours">Auto-buy GP</label>
+      <label for="moneyWarnHours">Ranch money</label>
       <div class="inline"><input data-num type="number" id="moneyWarnHours" min="0" max="168" value="12" /><span class="muted">hours</span></div>
     </div>
   </details>
@@ -199,7 +205,7 @@
     <label class="check"><input data-option type="checkbox" id="notifyNewItems" checked /> New unowned items (all skills &amp; Combat)</label>
     <label class="check"><input data-option type="checkbox" id="notifyPets" checked /> Pets found (all skills)</label>
     <div class="row">
-      <label for="rareDropMaxPct">Repeat rare drops</label>
+      <label for="rareDropMaxPct">Repeat rare drops (Thieving, Fishing)</label>
       <select data-num id="rareDropMaxPct">
         <option value="0">Off (new items &amp; pets only)</option>
         <option value="0.5">Ultra-rare only (≤ 0.5%)</option>
@@ -223,7 +229,6 @@
         <option value="clock">Finish time (21:40), within 24 hours</option>
       </select>
     </div>
-    <label class="check"><input data-option type="checkbox" id="largeText" checked /> Large high-contrast timers</label>
     <label class="check"><input data-option type="checkbox" id="showIcon" checked /> Show top icon on single views (uncheck for bigger numbers)</label>
     <div class="row">
       <label for="accent">Idle border frame</label>
@@ -240,7 +245,6 @@
       <label for="font">Font</label>
       <select data-option id="font">
         <option value="">Default</option>
-        <option value="sans">Noto Sans</option>
         <option value="mono">Noto Sans Mono</option>
       </select>
     </div>
@@ -254,11 +258,11 @@
 
 <script>
 const ALL_VIEWS = [
-  { id: "next4",    key: "pageNext4",    name: "Overview (Next 2–4)" },
+  { id: "next4",    key: "pageNext4",    name: "Overview (Soonest Timers)" },
   { id: "active",   key: "pageActive",   legacyKey: "pageAuto", name: "Active Supply / Astro" },
   { id: "level",    key: "pageLevel",    name: "Next Skill Level", off: true },
   { id: "farming",  key: "pageFarming",  name: "Farming & Wine" },
-  { id: "ranching", key: "pageRanching", name: "Ranching & GP" },
+  { id: "ranching", key: "pageRanching", name: "Ranching & Money" },
 ];
 
 function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionInfo) {
@@ -383,6 +387,11 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     autoReturnRow.style.opacity = Number(cycleEl.value) > 0 ? "0.45" : "1";
   }
 
+  // Only some styles blink.
+  function syncBlinkUi() {
+    document.getElementById("alertBlinkSec").disabled = !["blink_border", "tint", "takeover"].includes(document.getElementById("alertStyle").value);
+  }
+
   // The banner sound is the alert sound, so without one there is nothing to play.
   function syncSoundUi() {
     document.getElementById("soundOnBanner").disabled = document.getElementById("alertSound").value === "off";
@@ -393,7 +402,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     if (el.type === "checkbox") {
       el.addEventListener("change", () => { settings[k] = el.checked; save(); });
     } else {
-      el.addEventListener("change", () => { settings[k] = el.value; save(); if (k === "alertSound") syncSoundUi(); });
+      el.addEventListener("change", () => { settings[k] = el.value; save(); if (k === "alertSound") syncSoundUi(); if (k === "alertStyle") syncBlinkUi(); });
     }
   }
 
@@ -426,7 +435,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     for (const el of document.querySelectorAll("[data-option], [data-num]")) {
       const v = settings[el.id];
       if (el.type === "checkbox") el.checked = v ?? el.defaultChecked;
-      else if (v !== undefined) el.value = String(v);
+      else if (v !== undefined && (el.tagName !== "SELECT" || [...el.options].some((o) => (o.value ?? o) === String(v)))) el.value = String(v);
       else if (el.id === "alertStyle" && settings.autoAlert === false) el.value = "dot";
       else if (el.tagName === "SELECT") el.selectedIndex = 0;
       else el.value = el.defaultValue;
@@ -435,6 +444,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
       el.value = settings[el.id] ?? ((settings[el.dataset.legacy] ?? el.id !== "ovLevel") ? "auto" : "off");
     syncCycleUi();
     syncSoundUi();
+    syncBlinkUi();
   }
   show();
 

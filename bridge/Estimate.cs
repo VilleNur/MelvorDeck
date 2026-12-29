@@ -22,7 +22,11 @@ internal record FarmingReading(
     bool Attention,
     int ReadyCount,
     double? NextSeconds = null,
-    string NextCrop = "");
+    string NextCrop = "",
+    int EmptyCount = 0);
+
+/// <summary>A farm plot that has been bought. Crop is null when nothing is planted.</summary>
+internal record PlotReading(string? Crop, bool Ready, double? Seconds, bool HarvestsItself, bool NoHarvest);
 
 internal record RanchingReading(
     bool Attention,
@@ -72,7 +76,8 @@ internal record NoticeReading(
 internal record DrainItem(
     string Name,
     double Seconds,
-    bool? Potion = null);
+    bool? Potion = null,
+    bool? Optional = null);
 
 internal record Payload(
     Reading Reading,
@@ -94,13 +99,13 @@ internal sealed class Estimate(double duration)
     private bool capped;
     private readonly List<DrainItem> drains = new();
 
-    /// <summary>A potion goes in the list only: the activity goes on without it.</summary>
-    public void Spend(string name, double stock, double change, bool potion = false)
+    /// <summary>A potion goes in the list only: the activity goes on without it. So it does without what is optional.</summary>
+    public void Spend(string name, double stock, double change, bool potion = false, bool optional = false)
     {
         if (change >= 0 || stock < 0 || duration <= 0) return;
         double eta = stock * duration / -change;
         if (!double.IsFinite(eta)) return;
-        drains.Add(new DrainItem(name, eta, potion ? true : null));
+        drains.Add(new DrainItem(name, eta, potion ? true : null, optional ? true : null));
         if (potion) return;
         if (seconds <= eta) return;
         resource = name;
@@ -137,8 +142,48 @@ internal sealed class Estimate(double duration)
         skill, target ?? (capped ? 0 : null), levelSeconds);
 }
 
+/// <summary>The income from the activity. After a change of activity it takes a while to know, and until
+/// then the one before is used, because no income at all would look like running out of money.</summary>
+internal sealed class IncomeMemory<T> where T : notnull
+{
+    private const double SteadySeconds = 45; // the shortest tab of the game's tracker is a minute long
+    private const long HoldMs = 180_000;
+    private IReadOnlyDictionary<T, double>? _last;
+    private long? _since;
+
+    /// <returns>Income per hour, or null while nothing is known.</returns>
+    public IReadOnlyDictionary<T, double>? Rates(bool earning, double seconds, IReadOnlyDictionary<T, double> now, long nowMs)
+    {
+        if (!earning || seconds >= SteadySeconds)
+        {
+            _last = now;
+            _since = nowMs;
+            return now;
+        }
+        _since ??= nowMs;
+        return nowMs - _since < HoldMs ? _last : now;
+    }
+
+    public void Clear() => (_last, _since) = (null, null);
+}
+
 internal static class Calculators
 {
+    /// <summary>What needs the player: crops to harvest by hand, the next of those, and empty plots.</summary>
+    public static FarmingReading? Farming(IEnumerable<PlotReading> plots)
+    {
+        int count = 0, ready = 0, empty = 0;
+        PlotReading? next = null;
+        foreach (var p in plots)
+        {
+            count++;
+            if (p.Ready) ready++;
+            else if (p.Crop == null) empty++;
+            else if (p is { HarvestsItself: false, NoHarvest: false, Seconds: >= 0 } && !(next?.Seconds <= p.Seconds)) next = p;
+        }
+        return count == 0 ? null : new FarmingReading(ready > 0, ready, next?.Seconds, next?.Crop ?? "", empty);
+    }
+
     public static WineReading? Wine(IEnumerable<(string Name, int Stock, double PerDay)> items)
     {
         WineReading? best = null;

@@ -39,6 +39,10 @@
 | Levels are off (0.10) | Asked for. When on, a level that comes after the first material runs out is hidden, unless pinned |
 | Holding the key starts the game, the dial's knob doesn't (0.10) | The knob is pressed by accident too easily. It goes through Steam, so the save backup still runs. Not again within 30 seconds, while the game loads |
 | Finish times only for timers under 24 hours (0.10) | A time of day alone doesn't tell which day |
+| Farming follows only crops to harvest by hand (0.11) | Auto-harvest does the rest, and trees that give bonuses are never harvested. Before, a closed game could say "1+ ready" when nothing was |
+| Money keeps the last income for up to 3 minutes after a change of activity (0.11) | The tracker starts from nothing then, and no income looked like running out of GP |
+| Each kind of reading fails on its own (0.11) | A game update that breaks one shouldn't blank the key. The loader's log names it |
+| Alert style "No sign" still sounds (0.11) | The sound has its own switch |
 | Banners are known by number and time | Numbers start again with every game start |
 | Food use comes from the recipe (`Recipe.Eats`) | The game's feeding uses that, not the modified value in `Stats` |
 | Bank full and failed purchases come from the event log's moves too | The game joins repeats to the old entry, so a second one was missed |
