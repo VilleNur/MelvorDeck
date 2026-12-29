@@ -94,6 +94,27 @@
 
   <details class="box" open>
     <summary>Warnings</summary>
+    <div class="muted note"><b>Warn about</b> (0 = never)</div>
+    <div class="row">
+      <label for="activeWarnMin">Supplies below</label>
+      <div class="inline"><input data-num type="number" id="activeWarnMin" min="0" max="1440" value="15" /><span class="muted">minutes</span></div>
+    </div>
+    <div class="row">
+      <label for="wineWarnHours">Wine below</label>
+      <div class="inline"><input data-num type="number" id="wineWarnHours" min="0" max="168" value="6" /><span class="muted">hours</span></div>
+    </div>
+    <div class="row">
+      <label for="foodWarnHours">Ranch food below</label>
+      <div class="inline"><input data-num type="number" id="foodWarnHours" min="0" max="168" value="6" /><span class="muted">hours</span></div>
+    </div>
+    <div class="row">
+      <label for="moneyWarnHours">Ranch money below</label>
+      <div class="inline"><input data-num type="number" id="moneyWarnHours" min="0" max="168" value="12" /><span class="muted">hours</span></div>
+    </div>
+    <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Ready crops</label>
+    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Animals needing care</label>
+    <hr class="sep" />
+    <div class="muted note"><b>Look and sound</b></div>
     <div class="row">
       <label for="alertStyle">Show as</label>
       <select data-option id="alertStyle">
@@ -140,28 +161,6 @@
     <div class="btn-row">
       <button type="button" class="btn" id="previewAlertBtn">Test warning</button>
     </div>
-    <hr class="sep" />
-    <div class="muted note"><b>Warn below</b> (0 = never)</div>
-    <div class="row">
-      <label for="activeWarnMin">Supplies</label>
-      <div class="inline"><input data-num type="number" id="activeWarnMin" min="0" max="1440" value="15" /><span class="muted">minutes</span></div>
-    </div>
-    <div class="row">
-      <label for="wineWarnHours">Wine</label>
-      <div class="inline"><input data-num type="number" id="wineWarnHours" min="0" max="168" value="6" /><span class="muted">hours</span></div>
-    </div>
-    <div class="row">
-      <label for="foodWarnHours">Ranch food</label>
-      <div class="inline"><input data-num type="number" id="foodWarnHours" min="0" max="168" value="6" /><span class="muted">hours</span></div>
-    </div>
-    <div class="row">
-      <label for="moneyWarnHours">Ranch money</label>
-      <div class="inline"><input data-num type="number" id="moneyWarnHours" min="0" max="168" value="12" /><span class="muted">hours</span></div>
-    </div>
-    <hr class="sep" />
-    <div class="muted note"><b>Also warn about</b></div>
-    <label class="check"><input data-option type="checkbox" id="alertFarmingReady" checked /> Ready crops</label>
-    <label class="check"><input data-option type="checkbox" id="alertRanchAttention" checked /> Ranch animals</label>
   </details>
 
   <details class="box">

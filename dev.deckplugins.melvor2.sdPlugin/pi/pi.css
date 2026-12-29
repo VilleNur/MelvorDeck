@@ -1,6 +1,6 @@
 :root { color-scheme: dark; }
 body { margin: 0; padding: 10px 12px; font: 13px/1.4 ui-sans-serif, "Noto Sans", sans-serif; color: #e6e6e6; background: transparent; }
-.row { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 8px; margin: 7px 0; }
+.row { display: grid; grid-template-columns: 126px 1fr; align-items: center; gap: 8px; margin: 7px 0; }
 .row > label:first-child { color: #b2b2b2; }
 .check { display: flex; align-items: center; gap: 8px; margin: 7px 0; color: #dadada; cursor: pointer; }
 input[type=text], input[type=number], select { width: 100%; box-sizing: border-box; padding: 5px 7px; border-radius: 6px; border: 1px solid #3a3a3a; background: #232323; color: #eee; font: inherit; }
