@@ -1829,6 +1829,8 @@ struct AlertState {
     absent: Option<Instant>,
     snoozed: bool,
 }
+/// How long a tap shows the later timers.
+const PEEK: Duration = Duration::from_secs(15);
 const ALERT_GONE: Duration = Duration::from_secs(60);
 
 /// What a key remembers while its page or profile isn't shown.
@@ -1883,6 +1885,8 @@ struct Key {
     /// The alert that is shown. A tap clears it.
     warning: Option<&'static str>,
     preview_until: Option<Instant>,
+    /// Until then the list has the later timers too.
+    peek_until: Option<Instant>,
 }
 
 impl Key {
@@ -1904,6 +1908,7 @@ impl Key {
             first: true,
             warning: None,
             preview_until: None,
+            peek_until: None,
         }
     }
 
@@ -1925,7 +1930,7 @@ impl Key {
         self.preview_until.is_some_and(|t| Instant::now() < t)
     }
 
-    /// A short press or tap: clear the banner, or else the warning.
+    /// A short press or tap: clear the banner, or else the warning. With neither, look at the later timers, or stop looking.
     fn tap(&mut self, data: &Value) {
         if self.is_preview_active() {
             self.preview_until = None;
@@ -1933,13 +1938,20 @@ impl Key {
             self.mem.dismissed.insert(top.id);
         } else if let Some(kind) = self.warning.take() {
             self.snooze(kind);
+        } else {
+            self.peek_until = if self.peeking() { None } else { Some(Instant::now() + PEEK) };
         }
+    }
+
+    fn peeking(&self) -> bool {
+        self.peek_until.is_some_and(|t| Instant::now() < t)
     }
 
     /// A long press, or the dial pressed: clear everything.
     fn clear_all(&mut self, data: &Value) {
         self.dismiss_all(data);
         self.mem.alerts.values_mut().for_each(|s| s.snoozed = true);
+        self.peek_until = None;
         self.preview_until = None;
     }
 
@@ -1976,7 +1988,10 @@ impl Key {
         // One that was cleared stays away until it has been over for a while, or gets worse.
         let warning = preview.as_ref().or_else(|| alerts.iter().find(|a| !self.mem.alerts.get(a.kind).is_some_and(|s| s.snoozed)));
         self.warning = warning.map(|a| a.kind);
-        let scene = build_scene(data, track, now, &self.mem.dismissed, &self.cfg, self.is_encoder(), warning);
+        let peek =
+            self.peeking().then(|| Config { overview_max_sec: f64::INFINITY, overview_rows: OverviewRows::Four, ..self.cfg.clone() });
+        let cfg = peek.as_ref().unwrap_or(&self.cfg);
+        let scene = build_scene(data, track, now, &self.mem.dismissed, cfg, self.is_encoder(), warning);
         // Only a first drawing with readings settles what "was there already".
         if valid && std::mem::take(&mut self.first) {
             sound = false;
@@ -2001,6 +2016,9 @@ fn next_wait(keys: &HashMap<String, Key>) -> Duration {
             && !k.held
         {
             wake_in(HOLD.saturating_sub(t.elapsed()));
+        }
+        if let Some(until) = k.peek_until.filter(|t| *t > Instant::now()) {
+            wake_in(until.saturating_duration_since(Instant::now()));
         }
         if let Some(until) = k.preview_until {
             wake_in(until.saturating_duration_since(Instant::now()));
@@ -2311,6 +2329,30 @@ mod tests {
             Scene::Single { overlay, .. } | Scene::Overview { overlay, .. } => overlay.is_some(),
             Scene::Banner { .. } => true,
         }
+    }
+
+    #[test]
+    fn a_tap_shows_the_later_timers_for_a_while() {
+        let mut data = reading(1_000_000, 170_000.0, &[]);
+        data["wine"] = json!({"Item": "Wine", "Seconds": 148_000.0});
+        data["farming"] = json!({"ReadyCount": 0, "NextSeconds": 300.0, "NextCrop": "Wheat"});
+        let mut track = CountdownTrack::default();
+        let mut k = Key::new(json!("k"), "Keypad".into(), json!({}));
+        let shown = |k: &mut Key, track: &mut CountdownTrack| match round(k, track, &data, 1_000_100).0 {
+            Scene::Overview { rows, .. } => rows.into_iter().map(|r| r.label).collect::<Vec<_>>().join(","),
+            Scene::Single { header, .. } => header,
+            Scene::Banner { .. } => panic!("no banner here"),
+        };
+        assert_eq!(shown(&mut k, &mut track), "Wheat");
+        k.tap(&data);
+        assert_eq!(shown(&mut k, &mut track), "Wheat,Wine,Dough");
+        k.tap(&data);
+        assert_eq!(shown(&mut k, &mut track), "Wheat");
+        k.tap(&data);
+        k.clear_all(&data);
+        assert_eq!(shown(&mut k, &mut track), "Wheat");
+        k.peek_until = Some(Instant::now());
+        assert_eq!(shown(&mut k, &mut track), "Wheat", "over by itself");
     }
 
     #[test]
