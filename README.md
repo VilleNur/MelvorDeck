@@ -6,7 +6,7 @@
 
 *Drawn by the test program with made-up numbers.*
 
-> 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (Claude and Gemini). Ville decided what to make and tried it out. Look through the code before you run it.
+> 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (ChatGPT, Gemini and Claude). Ville decided what to make and tried it out. Look through the code before you run it.
 
 ## What it shows
 
