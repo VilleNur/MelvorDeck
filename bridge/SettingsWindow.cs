@@ -78,14 +78,14 @@ internal sealed class SettingsWindow
         col.AddThemeConstantOverride("separation", 10);
         panel.AddChild(col);
 
-        var title = new Label { Text = "MELVORDECK — OPENDECK BRIDGE" };
+        var title = new Label { Text = "MELVORDECK" };
         title.AddThemeFontSizeOverride("font_size", 18);
         title.AddThemeColorOverride("font_color", new Color(1.0f, 0.8f, 0.45f));
         col.AddChild(title);
 
         var subtitle = new Label
         {
-            Text = "Strictly read-only bridge to OpenDeck. Configure views, warning thresholds, and alert filters per key or dial inside OpenDeck.",
+            Text = "Sends your timers to the Stream Deck. It never changes the game. Choose what to show in OpenDeck.",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         subtitle.AddThemeFontSizeOverride("font_size", 12);
@@ -94,7 +94,7 @@ internal sealed class SettingsWindow
 
         _statusLabel = new Label
         {
-            Text = "Status: Waiting for next reading...",
+            Text = "Waiting for the first timers...",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
         _statusLabel.AddThemeFontSizeOverride("font_size", 13);
@@ -106,21 +106,23 @@ internal sealed class SettingsWindow
         AddToggleRow(
             col,
             "Send timers to the Stream Deck",
-            "While this is off, the Stream Deck treats the game as closed: no warnings or banners.",
+            "When off, the Stream Deck acts as if the game was closed.",
             () => _settings.Enabled,
             v => { _settings.Enabled = v; Save(); });
 
         AddCycleRow(
             col,
-            "Base estimates on",
-            "Longest history: as much of the current activity as the game remembers, so the timers stay steady. Tracker tab: the period chosen in the game's own tracker, which follows changes faster but jumps more.",
-            () => _settings.UseAutoLongestWindow ? "Longest history" : "Tracker tab",
+            "Timer estimates",
+            () => _settings.UseAutoLongestWindow
+                ? "Uses all of the current activity. Changes slowly."
+                : "Uses the period chosen in the game's tracker. Reacts faster, but jumps more.",
+            () => _settings.UseAutoLongestWindow ? "Steady" : "Quick",
             () => { _settings.SmoothingMode = _settings.UseAutoLongestWindow ? "selected" : "auto"; Save(); });
 
         AddCycleRow(
             col,
             "Send every",
-            "How often the numbers are sent.",
+            null,
             () => $"{_settings.ClampedIntervalMs / 1000}s",
             () =>
             {
@@ -139,22 +141,21 @@ internal sealed class SettingsWindow
         footer.AddThemeConstantOverride("separation", 8);
         col.AddChild(footer);
 
-        var testBtn = MakeActionButton("Test Banner");
-        testBtn.TooltipText = "Sends a harmless TEST ALERT banner to verify your OpenDeck key/dial.";
+        var testBtn = MakeActionButton("Test banner");
         testBtn.Pressed += () =>
         {
             _sendTestBanner();
-            UpdateLiveStatus("Sent TEST ALERT! banner to OpenDeck.");
+            UpdateLiveStatus("Sent a test banner to the Stream Deck.");
         };
         footer.AddChild(testBtn);
 
-        var resetBtn = MakeActionButton("Reset Defaults");
+        var resetBtn = MakeActionButton("Reset");
         resetBtn.Pressed += () =>
         {
             _settings.ResetDefaults();
             Save();
             RefreshAllControls();
-            UpdateLiveStatus("Bridge settings reset to defaults.");
+            UpdateLiveStatus("Settings are back to normal.");
         };
         footer.AddChild(resetBtn);
 
@@ -168,15 +169,15 @@ internal sealed class SettingsWindow
         _ctx.Tree.Root.AddChild(_layer);
     }
 
-    private void AddToggleRow(VBoxContainer parent, string text, string tooltip, Func<bool> get, Action<bool> set)
+    private void AddToggleRow(VBoxContainer parent, string text, string hint, Func<bool> get, Action<bool> set)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
-        var lbl = new Label { Text = text, TooltipText = tooltip, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var lbl = new Label { Text = text, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         lbl.AddThemeFontSizeOverride("font_size", 13);
         row.AddChild(lbl);
 
-        var btn = new Button { ToggleMode = true, TooltipText = tooltip, CustomMinimumSize = new Vector2(100, 30) };
+        var btn = new Button { ToggleMode = true, CustomMinimumSize = new Vector2(100, 30) };
         void Sync()
         {
             bool on = get();
@@ -189,27 +190,41 @@ internal sealed class SettingsWindow
         _refreshControls.Add(Sync);
         row.AddChild(btn);
         parent.AddChild(row);
+        AddHint(parent).Text = hint;
     }
 
-    private void AddCycleRow(VBoxContainer parent, string text, string tooltip, Func<string> getLabel, Action cycle)
+    private void AddCycleRow(VBoxContainer parent, string text, Func<string>? hint, Func<string> getLabel, Action cycle)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
-        var lbl = new Label { Text = text, TooltipText = tooltip, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var lbl = new Label { Text = text, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         lbl.AddThemeFontSizeOverride("font_size", 13);
         row.AddChild(lbl);
 
-        var btn = new Button { TooltipText = tooltip, CustomMinimumSize = new Vector2(132, 30) };
+        var btn = new Button { CustomMinimumSize = new Vector2(132, 30) };
+        Label? help = null;
         void Sync()
         {
             btn.Text = getLabel();
+            if (help != null) help.Text = hint!();
             StyleButton(btn, true);
         }
         btn.Pressed += () => { cycle(); Sync(); };
-        Sync();
-        _refreshControls.Add(Sync);
         row.AddChild(btn);
         parent.AddChild(row);
+        if (hint != null) help = AddHint(parent);
+        Sync();
+        _refreshControls.Add(Sync);
+    }
+
+    /// <summary>Help below a row. The game's tooltips have no background and don't wrap, so they can't be read.</summary>
+    private static Label AddHint(VBoxContainer parent)
+    {
+        var help = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        help.AddThemeFontSizeOverride("font_size", 12);
+        help.AddThemeColorOverride("font_color", new Color(0.66f, 0.75f, 0.84f));
+        parent.AddChild(help);
+        return help;
     }
 
     private static Button MakeActionButton(string text)

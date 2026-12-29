@@ -96,11 +96,11 @@ public sealed class Mod : IMod
     private static string FormatStatus(Payload p)
     {
         var r = p.Reading;
-        var parts = new List<string> { $"Active: {r.State}" + (string.IsNullOrEmpty(r.Skill) ? "" : $" ({r.Skill})") };
+        var parts = new List<string> { string.IsNullOrEmpty(r.Skill) ? $"Now: {r.State}" : r.State == "active" ? $"Now: {r.Skill}" : $"Now: {r.Skill} ({r.State})" };
         if (p.Wine != null) parts.Add($"Wine: {p.Wine.Stock:N0}");
-        if (p.Farming != null) parts.Add($"Farm ready: {p.Farming.ReadyCount}");
+        if (p.Farming != null) parts.Add($"Ready plots: {p.Farming.ReadyCount}");
         if (p.Ranching != null) parts.Add($"Ranch auto-buy: {p.Ranching.AutoBuyCount}");
-        if (p.Astrology != null) parts.Add($"Astro: {p.Astrology.Constellation}");
+        if (p.Astrology != null) parts.Add($"Astrology: {p.Astrology.Constellation}");
         return string.Join(" · ", parts);
     }
 

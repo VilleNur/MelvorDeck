@@ -493,37 +493,22 @@ impl OverviewRows {
 enum AlertStyle {
     BlinkBorder,
     SolidBorder,
-    Tint,
     Takeover,
-    Dot,
     Off,
 }
 
 impl AlertStyle {
     fn from_settings(s: &Value) -> Self {
         match s["alertStyle"].as_str() {
-            Some("blink_border") => Self::BlinkBorder,
             Some("solid_border") => Self::SolidBorder,
-            Some("tint") => Self::Tint,
             Some("takeover") => Self::Takeover,
-            Some("dot") => Self::Dot,
             Some("off") => Self::Off,
-            _ => {
-                if s["autoAlert"].as_bool() == Some(false) {
-                    Self::Dot
-                } else {
-                    Self::BlinkBorder
-                }
-            }
+            _ => Self::BlinkBorder,
         }
     }
 
     fn blinks(self) -> bool {
-        matches!(self, Self::BlinkBorder | Self::Tint | Self::Takeover)
-    }
-
-    fn has_border(self) -> bool {
-        matches!(self, Self::BlinkBorder | Self::SolidBorder | Self::Tint | Self::Takeover)
+        matches!(self, Self::BlinkBorder | Self::Takeover)
     }
 }
 
@@ -532,9 +517,7 @@ struct Config {
     overview_rows: OverviewRows,
     /// Timers with longer to go than this stay off the overview.
     overview_max_sec: f64,
-    adaptive_rows: bool,
     potions: bool,
-    hide_far_levels: bool,
     /// Show when timers end instead of how long is left.
     finish_times: bool,
     hold_starts: bool,
@@ -545,7 +528,6 @@ struct Config {
     ov_ranching: OverviewMode,
     ov_money: OverviewMode,
     alert_style: AlertStyle,
-    alert_blink_sec: f64,
     crit_color: String,
     attn_color: String,
     alert_sound: String,
@@ -567,7 +549,6 @@ struct Config {
     wine_warn_sec: f64,
     food_warn_sec: f64,
     money_warn_sec: f64,
-    show_icon: bool,
 }
 
 impl Config {
@@ -580,9 +561,7 @@ impl Config {
         Self {
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
             overview_max_sec: Some(f("overviewMaxHours", 15.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
-            adaptive_rows: b("adaptiveRows", true),
             potions: b("trackPotions", false),
-            hide_far_levels: b("hideFarLevels", true),
             finish_times: s["timeStyle"] == "clock",
             hold_starts: b("holdStarts", true),
             ov_active: OverviewMode::from_setting(s, "ovActive", "n4Active", OverviewMode::Auto),
@@ -592,7 +571,6 @@ impl Config {
             ov_ranching: OverviewMode::from_setting(s, "ovRanching", "n4Ranching", OverviewMode::Auto),
             ov_money: OverviewMode::from_setting(s, "ovMoney", "n4Money", OverviewMode::Auto),
             alert_style: AlertStyle::from_settings(s),
-            alert_blink_sec: f("alertBlinkSec", 0.0, 3600.0),
             crit_color: s["critColor"].as_str().and_then(valid_hex).unwrap_or_else(|| "#ff4d4d".into()),
             attn_color: s["attnColor"].as_str().and_then(valid_hex).unwrap_or_else(|| "#ffa657".into()),
             alert_sound: s["alertSound"].as_str().unwrap_or("off").to_string(),
@@ -605,7 +583,7 @@ impl Config {
             notify_new_items: b("notifyNewItems", true),
             notify_pets: b("notifyPets", true),
             rare_drop_max_chance: f("rareDropMaxPct", 0.0, 100.0) / 100.0,
-            notify_milestones: b("notifyMilestones", true),
+            notify_milestones: b("notifyMilestones", false),
             notify_stops: b("notifyStops", true),
             notify_astro_max: b("notifyAstroMax", true),
             pulse_notices: b("pulseNotices", true),
@@ -613,7 +591,6 @@ impl Config {
             wine_warn_sec: f("wineWarnHours", 6.0, 168.0) * 3600.0,
             food_warn_sec: f("foodWarnHours", 6.0, 168.0) * 3600.0,
             money_warn_sec: f("moneyWarnHours", 12.0, 168.0) * 3600.0,
-            show_icon: b("showIcon", true),
         }
     }
 
@@ -706,7 +683,6 @@ struct Alert {
 
 #[derive(Clone, Debug)]
 struct AlertOverlay {
-    severity: Severity,
     color: String,
     style: AlertStyle,
     blink_on: bool,
@@ -725,7 +701,7 @@ struct OverviewRow {
 }
 
 enum Scene {
-    Single { header: String, value: String, detail: String, color: String, glyph: Glyph, overlay: Option<AlertOverlay>, show_icon: bool },
+    Single { header: String, value: String, detail: String, color: String, glyph: Glyph, overlay: Option<AlertOverlay> },
     Overview { rows: Vec<OverviewRow>, max_rows: usize, overlay: Option<AlertOverlay> },
     Banner { notice: Notice, extra: usize, bright: bool },
 }
@@ -871,9 +847,6 @@ fn alert_bg_and_chrome_key(overlay: Option<&AlertOverlay>) -> (String, String) {
     let c = &ov.color;
     match ov.style {
         AlertStyle::Off => (BG_DARK.into(), String::new()),
-        AlertStyle::Dot => {
-            (BG_DARK.into(), format!(r##"<circle cx="126" cy="18" r="7" fill="{c}" stroke="{BG_DARK}" stroke-width="2"/>"##))
-        }
         AlertStyle::SolidBorder => {
             (BG_DARK.into(), format!(r##"<rect x="4" y="4" width="136" height="136" rx="14" fill="none" stroke="{c}" stroke-width="8"/>"##))
         }
@@ -887,17 +860,6 @@ fn alert_bg_and_chrome_key(overlay: Option<&AlertOverlay>) -> (String, String) {
             };
             (BG_DARK.into(), chrome)
         }
-        AlertStyle::Tint => {
-            let tint_bg = if ov.blink_on { if ov.severity == Severity::Critical { "#2a0e14" } else { "#281a0b" } } else { "#140b0e" };
-            let chrome = if ov.blink_on {
-                format!(r##"<rect x="4" y="4" width="136" height="136" rx="14" fill="none" stroke="{c}" stroke-width="8"/>"##)
-            } else {
-                format!(
-                    r##"<rect x="4" y="4" width="136" height="136" rx="14" fill="none" stroke="{c}" stroke-width="4" opacity="0.45"/>"##
-                )
-            };
-            (tint_bg.into(), chrome)
-        }
     }
 }
 
@@ -908,9 +870,6 @@ fn alert_bg_and_chrome_strip(overlay: Option<&AlertOverlay>) -> (String, String)
     let c = &ov.color;
     match ov.style {
         AlertStyle::Off => (BG_DARK.into(), String::new()),
-        AlertStyle::Dot => {
-            (BG_DARK.into(), format!(r##"<circle cx="187" cy="14" r="6" fill="{c}" stroke="{BG_DARK}" stroke-width="2"/>"##))
-        }
         AlertStyle::SolidBorder => {
             (BG_DARK.into(), format!(r##"<rect x="3" y="3" width="194" height="94" rx="10" fill="none" stroke="{c}" stroke-width="6"/>"##))
         }
@@ -924,61 +883,17 @@ fn alert_bg_and_chrome_strip(overlay: Option<&AlertOverlay>) -> (String, String)
             };
             (BG_DARK.into(), chrome)
         }
-        AlertStyle::Tint => {
-            let tint_bg = if ov.blink_on { if ov.severity == Severity::Critical { "#2a0e14" } else { "#281a0b" } } else { "#140b0e" };
-            let chrome = if ov.blink_on {
-                format!(r##"<rect x="3" y="3" width="194" height="94" rx="10" fill="none" stroke="{c}" stroke-width="6"/>"##)
-            } else {
-                format!(r##"<rect x="3" y="3" width="194" height="94" rx="10" fill="none" stroke="{c}" stroke-width="3" opacity="0.45"/>"##)
-            };
-            (tint_bg.into(), chrome)
-        }
     }
-}
-
-fn scene_has_urgent_border(scene: &Scene) -> bool {
-    match scene {
-        Scene::Single { overlay, .. } | Scene::Overview { overlay, .. } => overlay.as_ref().is_some_and(|o| o.style.has_border()),
-        Scene::Banner { .. } => true,
-    }
-}
-
-fn apply_font(svg: String, settings: &Value) -> String {
-    let font = match settings["font"].as_str() {
-        Some("mono") => "Noto Sans Mono",
-        _ => return svg,
-    };
-    svg.replace("font-family=\"Noto Sans,", &format!("font-family=\"{font},"))
-        .replace("font-family=\"Noto Sans\"", &format!("font-family=\"{font}\""))
-}
-
-fn finalize_key_svg(mut svg: String, scene: &Scene, settings: &Value) -> String {
-    if !scene_has_urgent_border(scene)
-        && let Some(c) = deck_sdk::accent(settings)
-    {
-        svg = deck_sdk::frame(svg, c);
-    }
-    apply_font(svg, settings)
-}
-
-fn finalize_strip_svg(mut svg: String, scene: &Scene, settings: &Value) -> String {
-    if !scene_has_urgent_border(scene)
-        && let Some(c) = deck_sdk::accent(settings)
-        && let Some(i) = svg.rfind("</svg>")
-    {
-        svg.insert_str(i, &format!(r#"<rect x="2" y="2" width="196" height="96" rx="10" fill="none" stroke="{c}" stroke-width="4"/>"#));
-    }
-    apply_font(svg, settings)
 }
 
 // ---------- 144×144 Keypad SVG renderers ----------
 
 fn render_key(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, show_icon } => {
+        Scene::Single { header, value, detail, color, glyph, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_key(overlay.as_ref());
             let vlen = value.chars().count();
-            let (header_y, value_y, div_y, detail_y, vfs, hfs, dfs) = if *show_icon {
+            let (header_y, value_y, div_y, detail_y, vfs, hfs, dfs) = {
                 let vfs = match vlen {
                     0..=4 => 42,
                     5 => 39,
@@ -994,31 +909,12 @@ fn render_key(scene: &Scene) -> String {
                     _ => 15,
                 };
                 (47, 79, 102, 120, vfs, hfs, dfs)
-            } else {
-                let vfs = match vlen {
-                    0..=4 => 46,
-                    5 => 41,
-                    6 => 34,
-                    7 => 29,
-                    8 => 25,
-                    _ => 22,
-                };
-                let hfs = 18;
-                let dfs = match detail.chars().count() {
-                    0..=9 => 21,
-                    10..=12 => 18,
-                    _ => 15,
-                };
-                (30, 72, 100, 119, vfs, hfs, dfs)
             };
             let header = label(header, 12);
             let value = label(value, 10);
             let detail = label(detail, 14);
-            let icon_svg = if *show_icon {
-                format!(r#"<g transform="translate(72 22) scale(0.9)" stroke="{color}" color="{color}">{}</g>"#, glyph_svg(*glyph))
-            } else {
-                String::new()
-            };
+            let icon_svg =
+                format!(r#"<g transform="translate(72 22) scale(0.9)" stroke="{color}" color="{color}">{}</g>"#, glyph_svg(*glyph));
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
     <rect width="144" height="144" rx="15" fill="{bg}"/>
@@ -1195,7 +1091,7 @@ fn render_key(scene: &Scene) -> String {
 
 fn render_strip(scene: &Scene) -> String {
     match scene {
-        Scene::Single { header, value, detail, color, glyph, overlay, show_icon } => {
+        Scene::Single { header, value, detail, color, glyph, overlay } => {
             let (bg, chrome) = alert_bg_and_chrome_strip(overlay.as_ref());
             let vfs = match value.chars().count() {
                 0..=5 => 38,
@@ -1206,15 +1102,11 @@ fn render_strip(scene: &Scene) -> String {
             let header = label(header, 14);
             let value = label(value, 10);
             let detail = label(detail, 20);
-            let header_svg = if *show_icon {
-                format!(
-                    r#"<g transform="translate(22 18) scale(0.85)" stroke="{color}" color="{color}">{}</g>
+            let header_svg = format!(
+                r#"<g transform="translate(22 18) scale(0.85)" stroke="{color}" color="{color}">{}</g>
     <text x="37" y="18" dy="0.35em" text-anchor="start" font-size="14" fill="{color}">{header}</text>"#,
-                    glyph_svg(*glyph)
-                )
-            } else {
-                format!(r#"<text x="100" y="18" dy="0.35em" text-anchor="middle" font-size="15" fill="{color}">{header}</text>"#)
-            };
+                glyph_svg(*glyph)
+            );
             format!(
                 r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
     <rect width="200" height="100" rx="10" fill="{bg}"/>
@@ -1485,7 +1377,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
         let is_pin = cfg.ov_level == OverviewMode::Pin;
         if state == "active"
             && let Some(t) = track.remaining("level", now)
-            && (is_pin || !cfg.hide_far_levels || !track.level_out_of_reach(data, now))
+            && (is_pin || !track.level_out_of_reach(data, now))
         {
             let lbl = match r["Target"].as_u64() {
                 Some(n) if n > 0 => format!("Lvl {n}"),
@@ -1852,17 +1744,16 @@ fn preview_alert() -> Alert {
     }
 }
 
-fn make_overlay(alert: Option<&Alert>, cfg: &Config, blink_active: bool, now: u64) -> Option<AlertOverlay> {
+fn make_overlay(alert: Option<&Alert>, cfg: &Config, now: u64) -> Option<AlertOverlay> {
     let a = alert?;
     if cfg.alert_style == AlertStyle::Off {
         return None;
     }
-    let blink_on = if cfg.alert_style.blinks() && blink_active { (now / 1000) % 2 == 0 } else { true };
-    Some(AlertOverlay { severity: a.severity, color: cfg.alert_color(a.severity).to_string(), style: cfg.alert_style, blink_on })
+    let blink_on = if cfg.alert_style.blinks() { (now / 1000) % 2 == 0 } else { true };
+    Some(AlertOverlay { color: cfg.alert_color(a.severity).to_string(), style: cfg.alert_style, blink_on })
 }
 
-/// `warning` is the alert to show, if any. `blink_active` is false once it has blinked for long enough.
-#[allow(clippy::too_many_arguments)]
+/// `warning` is the alert to show, if any.
 fn build_scene(
     data: &Value,
     track: &CountdownTrack,
@@ -1871,9 +1762,8 @@ fn build_scene(
     cfg: &Config,
     encoder: bool,
     warning: Option<&Alert>,
-    blink_active: bool,
 ) -> Scene {
-    let overlay = make_overlay(warning, cfg, blink_active, now);
+    let overlay = make_overlay(warning, cfg, now);
     let previewing = warning.is_some_and(|a| a.kind == "preview");
     let single = |header: &str, value: &str, detail: &str, color: &str, glyph: Glyph, overlay: Option<AlertOverlay>| Scene::Single {
         header: header.into(),
@@ -1882,7 +1772,6 @@ fn build_scene(
         color: color.into(),
         glyph,
         overlay,
-        show_icon: cfg.show_icon,
     };
     let status = |value: &str, detail: &str, overlay| single("MELVOR II", value, detail, "#99b3ce", Glyph::Gem, overlay);
 
@@ -1919,12 +1808,12 @@ fn build_scene(
                 _ => status("All clear", "No timers", overlay),
             }
         }
-        [row] if cfg.adaptive_rows => {
+        [row] => {
             let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
             single(&row.label, &row.value_wide, "Next up", row.color, glyph, overlay)
         }
         _ => {
-            let max_rows = if cfg.adaptive_rows { rows.len().clamp(2, max_rows) } else { max_rows };
+            let max_rows = rows.len().clamp(2, max_rows);
             Scene::Overview { rows, max_rows, overlay }
         }
     }
@@ -1933,7 +1822,6 @@ fn build_scene(
 /// An alert that has been seen on a key.
 struct AlertState {
     severity: Severity,
-    started: Instant,
     /// When it was first missing. It is forgotten only after ALERT_GONE, so that a timer
     /// wobbling around its limit doesn't sound and blink again each time.
     absent: Option<Instant>,
@@ -1957,12 +1845,12 @@ impl Memory {
                 Some(s) => {
                     s.absent = None;
                     if a.severity > s.severity {
-                        *s = AlertState { severity: a.severity, started: now, absent: None, snoozed: false };
+                        *s = AlertState { severity: a.severity, absent: None, snoozed: false };
                         news = true;
                     }
                 }
                 None => {
-                    self.alerts.insert(a.kind, AlertState { severity: a.severity, started: now, absent: None, snoozed: false });
+                    self.alerts.insert(a.kind, AlertState { severity: a.severity, absent: None, snoozed: false });
                     news = true;
                 }
             }
@@ -2086,13 +1974,7 @@ impl Key {
         // One that was cleared stays away until it has been over for a while, or gets worse.
         let warning = preview.as_ref().or_else(|| alerts.iter().find(|a| !self.mem.alerts.get(a.kind).is_some_and(|s| s.snoozed)));
         self.warning = warning.map(|a| a.kind);
-        let blink = self.cfg.alert_blink_sec == 0.0
-            || preview.is_some()
-            || warning
-                .and_then(|a| self.mem.alerts.get(a.kind))
-                .is_some_and(|s| s.started.elapsed().as_secs_f64() < self.cfg.alert_blink_sec);
-
-        let scene = build_scene(data, track, now, &self.mem.dismissed, &self.cfg, self.is_encoder(), warning, blink);
+        let scene = build_scene(data, track, now, &self.mem.dismissed, &self.cfg, self.is_encoder(), warning);
         // Only a first drawing with readings settles what "was there already".
         if valid && std::mem::take(&mut self.first) {
             sound = false;
@@ -2251,11 +2133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if sound {
                 sounds.insert(key.cfg.alert_sound.clone());
             }
-            let svg = if key.is_encoder() {
-                finalize_strip_svg(render_strip(&scene), &scene, &key.settings)
-            } else {
-                finalize_key_svg(render_key(&scene), &scene, &key.settings)
-            };
+            let svg = if key.is_encoder() { render_strip(&scene) } else { render_key(&scene) };
             if svg == key.last {
                 continue;
             }
@@ -2317,13 +2195,13 @@ mod tests {
         });
         track.ingest(&data, 10000);
 
-        // Of the four materials only the first to run out, then the rest.
-        let cfg_single = Config::from(&json!({"overviewRows": "4", "overviewMaxHours": 0, "ovLevel": "auto", "hideFarLevels": false}));
+        // Of the four materials only the first to run out, then the rest. The level is out of reach by then.
+        let cfg_single = Config::from(&json!({"overviewRows": "4", "overviewMaxHours": 0, "ovLevel": "auto"}));
         let rows_single = overview_rows(&data, &track, 10000, &cfg_single, 4);
         assert_eq!(rows_single[0].label, "Sweet Dough");
-        assert_eq!(rows_single[1].label, "Lvl 80");
-        assert_eq!(rows_single[2].label, "Apple Tree");
-        assert_eq!(rows_single[3].label, "GP");
+        assert_eq!(rows_single[1].label, "Apple Tree");
+        assert_eq!(rows_single[2].label, "GP");
+        assert_eq!(rows_single[3].label, "Wine");
 
         // Pin Wine (44h away!) + GP (21h away!) into a 3-row overview:
         // Wine & GP stay pinned at the top, 3rd slot fills with soonest auto item (Sweet Dough)!
@@ -2354,21 +2232,21 @@ mod tests {
         let alert = alerts.first();
         assert!(alert.is_some());
 
-        let scene_on = build_scene(&data, &track, 10000, &HashSet::new(), &cfg, false, alert, true);
+        let scene_on = build_scene(&data, &track, 10000, &HashSet::new(), &cfg, false, alert);
         let svg_on = render_key(&scene_on);
         assert!(svg_on.contains("Apple Tree"));
         assert!(svg_on.contains(r##"stroke="#ff5ccd" stroke-width="8""##));
 
         // Alternate second (11000ms) dims the blinking border!
-        let scene_off = build_scene(&data, &track, 11000, &HashSet::new(), &cfg, false, alert, true);
+        let scene_off = build_scene(&data, &track, 11000, &HashSet::new(), &cfg, false, alert);
         let svg_off = render_key(&scene_off);
         assert!(svg_off.contains(r##"stroke="#ff5ccd" stroke-width="3" opacity="0.35""##));
 
         // Takeover shows RUNS OUT in place of the list until it is cleared.
         let cfg_take = Config::from(&json!({"alertStyle": "takeover"}));
-        let scene_take = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, alert, true);
+        let scene_take = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, alert);
         assert!(render_key(&scene_take).contains("RUNS OUT"));
-        let scene_snoozed = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, None, true);
+        let scene_snoozed = build_scene(&data, &track, 10000, &HashSet::new(), &cfg_take, false, None);
         assert!(render_key(&scene_snoozed).contains("Apple Tree"));
     }
 
@@ -2394,16 +2272,7 @@ mod tests {
     fn without_timers_the_key_says_what_the_game_does() {
         let shown = |state: &str| {
             let data = json!({"version": 1, "at": 10_000, "reading": {"State": state, "Skill": "Mining"}});
-            render_key(&build_scene(
-                &data,
-                &CountdownTrack::default(),
-                10_000,
-                &HashSet::new(),
-                &Config::from(&json!({})),
-                false,
-                None,
-                true,
-            ))
+            render_key(&build_scene(&data, &CountdownTrack::default(), 10_000, &HashSet::new(), &Config::from(&json!({})), false, None))
         };
         for (state, word) in
             [("idle", "Idle"), ("paused", "Paused"), ("waiting", "Learning"), ("unsupported", "No data"), ("active", "All clear")]
@@ -2433,6 +2302,24 @@ mod tests {
             last_lvl = rem;
         }
         assert!(last_lvl < 1738.5 && last_lvl > 1736.5, "got {last_lvl}");
+    }
+
+    fn scene_has_urgent_border(scene: &Scene) -> bool {
+        match scene {
+            Scene::Single { overlay, .. } | Scene::Overview { overlay, .. } => overlay.is_some(),
+            Scene::Banner { .. } => true,
+        }
+    }
+
+    #[test]
+    fn milestones_are_off_unless_wanted() {
+        let data = json!({"notices": [
+            {"Id": 1, "Kind": "mastery", "Title": "T", "Detail": "D", "At": 1},
+            {"Id": 2, "Kind": "slayer", "Title": "T", "Detail": "D", "At": 2},
+            {"Id": 3, "Kind": "astro_max", "Title": "T", "Detail": "D", "At": 3}
+        ]});
+        let shown = |s: Value| active_notices(&data, &HashSet::new(), &Config::from(&s)).len();
+        assert_eq!((shown(json!({})), shown(json!({"notifyMilestones": true}))), (1, 3));
     }
 
     #[test]
@@ -2469,7 +2356,7 @@ mod tests {
             "notices": [{"Id": 1, "Kind": "test", "Title": "TEST ALERT!", "Detail": "A's & B's", "Skill": "MelvorDeck", "At": 9900}]
         });
         let cfg_off = Config::from(&json!({"notifyNewItems": false, "notifyPets": false, "rareDropMaxPct": 0}));
-        let scene = build_scene(&test_data, &track, 10000, &HashSet::new(), &cfg_off, false, None, false);
+        let scene = build_scene(&test_data, &track, 10000, &HashSet::new(), &cfg_off, false, None);
         let key_svg = render_key(&scene);
         assert!(key_svg.contains("TEST ALERT!") && key_svg.contains("A&apos;s &amp; B&apos;s") && key_svg.contains(r#"font-size="22""#));
 
@@ -2546,7 +2433,7 @@ mod tests {
         // Already there when the key appeared: silent.
         assert!(!round(&mut k, &mut track, &reading(10_000, 90_000.0, &[(1, "pet", 9_000)]), 10_000).1);
         // A less important one arrives behind it: sounds now, and not when the first is cleared.
-        let two = reading(11_000, 90_000.0, &[(1, "pet", 9_000), (2, "slayer", 10_900)]);
+        let two = reading(11_000, 90_000.0, &[(1, "pet", 9_000), (2, "new_item", 10_900)]);
         assert!(round(&mut k, &mut track, &two, 11_000).1);
         k.tap(&two);
         assert!(!round(&mut k, &mut track, &two, 11_500).1);
@@ -2789,7 +2676,7 @@ mod tests {
                 settings["ovLevel"] = json!("auto");
             }
             let cfg = Config::from(&settings);
-            match build_scene(data, track, 1_000_100, &HashSet::new(), &cfg, true, None, false) {
+            match build_scene(data, track, 1_000_100, &HashSet::new(), &cfg, true, None) {
                 Scene::Overview { rows, max_rows, .. } => (max_rows, rows.into_iter().map(|r| r.label).collect::<Vec<_>>().join(",")),
                 Scene::Single { header, .. } => (1, header),
                 Scene::Banner { .. } => panic!("no banner here"),
@@ -2797,7 +2684,6 @@ mod tests {
         };
         let is = |n: usize, s: &str| (n, s.to_string());
         assert_eq!(show(&data, &track, json!({})), is(2, "Lvl 73,Apple Tree"));
-        assert_eq!(show(&data, &track, json!({"adaptiveRows": false})), is(4, "Lvl 73,Apple Tree"));
         assert_eq!(show(&data, &track, json!({"overviewMaxHours": 0})), is(4, "Lvl 73,Apple Tree,Wine,Dough"));
         assert_eq!(show(&data, &track, json!({"overviewMaxHours": 42})), is(3, "Lvl 73,Apple Tree,Wine"));
         assert_eq!(show(&data, &track, json!({"ovWine": "pin"})), is(3, "Wine,Lvl 73,Apple Tree"));
@@ -2807,7 +2693,6 @@ mod tests {
         let mut cook = CountdownTrack::default();
         cook.ingest(&cooking, 1_000_100);
         assert_eq!(show(&cooking, &cook, json!({})), is(2, "Milk,Apple Tree"));
-        assert_eq!(show(&cooking, &cook, json!({"hideFarLevels": false})), is(3, "Milk,Lvl 73,Apple Tree"));
         assert_eq!(show(&cooking, &cook, json!({"ovLevel": "pin"})), is(3, "Lvl 73,Milk,Apple Tree"));
         // A warning is shown although it is further away.
         assert_eq!(show(&data, &track, json!({"wineWarnHours": 48})), is(3, "Lvl 73,Apple Tree,Wine"));

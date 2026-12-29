@@ -16,7 +16,13 @@
         <option value="4">4 (small)</option>
       </select>
     </div>
-    <label class="check"><input data-option type="checkbox" id="adaptiveRows" checked /> Bigger text when there is room</label>
+    <div class="row">
+      <label for="timeStyle">Timers show</label>
+      <select data-option id="timeStyle">
+        <option value="left">Time left (1h 20m)</option>
+        <option value="clock">End time (21:40)</option>
+      </select>
+    </div>
     <div class="row">
       <label for="overviewMaxHours">Hide timers over</label>
       <div class="inline"><input data-num type="number" id="overviewMaxHours" min="0" max="720" value="15" /><span class="muted">hours</span></div>
@@ -72,10 +78,6 @@
         <option value="off">Never</option>
       </select>
     </div>
-  </details>
-
-  <details class="box" open>
-    <summary>Extras</summary>
     <label class="check"><input data-option type="checkbox" id="trackPotions" /> Include potions</label>
     <label class="check"><input data-option type="checkbox" id="emptyPlots" /> Include unplanted plots</label>
     <label class="check"><input data-option type="checkbox" id="ranchPetting" /> Include ranch petting</label>
@@ -88,8 +90,6 @@
         <option value="25">Below 25%</option>
       </select>
     </div>
-    <hr class="sep" />
-    <label class="check"><input data-option type="checkbox" id="hideFarLevels" checked /> Hide levels I won't reach</label>
   </details>
 
   <details class="box" open>
@@ -99,19 +99,8 @@
       <select data-option id="alertStyle">
         <option value="blink_border">Blinking border</option>
         <option value="solid_border">Solid border</option>
-        <option value="tint">Blinking border and background</option>
         <option value="takeover">Full key</option>
-        <option value="dot">Small dot</option>
         <option value="off">Sound only</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="alertBlinkSec">Blink for</label>
-      <select data-num id="alertBlinkSec">
-        <option value="0">Until it is over</option>
-        <option value="15">15 seconds</option>
-        <option value="60">1 minute</option>
-        <option value="300">5 minutes</option>
       </select>
     </div>
     <div class="row">
@@ -179,7 +168,7 @@
     <summary>Banners</summary>
     <label class="check"><input data-option type="checkbox" id="notifyNewItems" checked /> New items</label>
     <label class="check"><input data-option type="checkbox" id="notifyPets" checked /> New pets</label>
-    <label class="check"><input data-option type="checkbox" id="notifyMilestones" checked /> Slayer tasks and mastery ranks</label>
+    <label class="check"><input data-option type="checkbox" id="notifyMilestones" /> Slayer tasks and mastery ranks</label>
     <label class="check"><input data-option type="checkbox" id="notifyStops" checked /> Problems (bank full, activity stopped)</label>
     <label class="check"><input data-option type="checkbox" id="notifyAstroMax" checked /> Finished constellations</label>
     <div class="row">
@@ -194,36 +183,6 @@
     </div>
     <hr class="sep" />
     <label class="check"><input data-option type="checkbox" id="pulseNotices" checked /> Blink until tapped</label>
-  </details>
-
-  <details class="box">
-    <summary>Look</summary>
-    <div class="row">
-      <label for="timeStyle">Timers show</label>
-      <select data-option id="timeStyle">
-        <option value="left">Time left (1h 20m)</option>
-        <option value="clock">End time (21:40)</option>
-      </select>
-    </div>
-    <label class="check"><input data-option type="checkbox" id="showIcon" checked /> Show icon</label>
-    <div class="row">
-      <label for="accent">Frame</label>
-      <select data-option id="accent">
-        <option value="">None</option>
-        <option value="#68ebc6">Mint</option>
-        <option value="#60bfff">Sky</option>
-        <option value="#c2a2ff">Lilac</option>
-        <option value="#ffcc72">Amber</option>
-        <option value="#f4f7ff">White</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="font">Font</label>
-      <select data-option id="font">
-        <option value="">Normal</option>
-        <option value="mono">Monospace</option>
-      </select>
-    </div>
   </details>
 
   <details class="box" open>
@@ -250,11 +209,6 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
   const save = () => ws.send(JSON.stringify({ event: "setSettings", context, payload: settings }));
   const sendPlugin = (payload) => ws.send(JSON.stringify({ event: "sendToPlugin", action, context, payload }));
 
-  // Only some styles blink.
-  function syncBlinkUi() {
-    document.getElementById("alertBlinkSec").disabled = !["blink_border", "tint", "takeover"].includes(document.getElementById("alertStyle").value);
-  }
-
   // The banner sound is the alert sound, so without one there is nothing to play.
   function syncSoundUi() {
     document.getElementById("soundOnBanner").disabled = document.getElementById("alertSound").value === "off";
@@ -265,7 +219,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
     if (el.type === "checkbox") {
       el.addEventListener("change", () => { settings[k] = el.checked; save(); });
     } else {
-      el.addEventListener("change", () => { settings[k] = el.value; save(); if (k === "alertSound") syncSoundUi(); if (k === "alertStyle") syncBlinkUi(); });
+      el.addEventListener("change", () => { settings[k] = el.value; save(); if (k === "alertSound") syncSoundUi(); });
     }
   }
 
@@ -298,14 +252,12 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
       const v = settings[el.id];
       if (el.type === "checkbox") el.checked = v ?? el.defaultChecked;
       else if (v !== undefined && (el.tagName !== "SELECT" || [...el.options].some((o) => (o.value ?? o) === String(v)))) el.value = String(v);
-      else if (el.id === "alertStyle" && settings.autoAlert === false) el.value = "dot";
       else if (el.tagName === "SELECT") el.selectedIndex = 0;
       else el.value = el.defaultValue;
     }
     for (const el of document.querySelectorAll("[data-ov]"))
       el.value = settings[el.id] ?? ((settings[el.dataset.legacy] ?? el.id !== "ovLevel") ? "auto" : "off");
     syncSoundUi();
-    syncBlinkUi();
   }
   show();
 
