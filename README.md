@@ -67,7 +67,7 @@ Timers can also show when they finish (21:40) instead of the time left. Holding 
 **When you close the game,** the timers go on, also after a restart of OpenDeck or the computer, because Melvor makes up for the time you were away. So the key tells when it needs you again. Urgent warnings, banners and sounds come only while the game is open. **Limit** is how long the game makes progress while it is closed (24 hours, or more with upgrades). After that it says **Full** and the timers stand still.
 
 - **Offline**: nothing known yet, or the game hasn't been open for a week. If it says this while you play, the mod didn't start (see `MelvorModLoader.log` in the game folder).
-- **Menu**: no character is open. **Learning**: not enough actions seen yet for an estimate.
+- **Menu**: no character has been open yet. Otherwise the last timers go on until you open one. **Learning**: not enough actions seen yet for an estimate.
 - Times are estimates from recent use. Luck, a full bank or a change of activity changes them.
 
 ## Building

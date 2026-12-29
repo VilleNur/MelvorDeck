@@ -139,20 +139,22 @@ impl LastSeen {
 
     /// Remember live readings, or answer with the last ones when there are none.
     fn follow(&mut self, live: Option<Value>, now: u64) -> Value {
-        if let Some(live) = live.filter(|d| fresh(d, now)) {
-            // In the menu no character is open; the one before goes on without it.
-            if live["reading"]["State"] != "menu" {
-                self.data = live.clone();
-                // Banners belong to the time they appeared.
-                self.data.as_object_mut().map(|d| d.remove("notices"));
-                if live["at"].as_u64().is_some_and(|at| at >= self.saved + Self::SAVE_EVERY_MS) {
-                    self.save();
-                }
+        // In the menu no character is open: the timers of the last one go on, as while the game is closed.
+        let (menu, live) = match live.filter(|d| fresh(d, now)) {
+            Some(live) if live["reading"]["State"] == "menu" => (live, None),
+            live => (Value::Null, live),
+        };
+        if let Some(live) = live {
+            self.data = live.clone();
+            // Banners belong to the time they appeared.
+            self.data.as_object_mut().map(|d| d.remove("notices"));
+            if live["at"].as_u64().is_some_and(|at| at >= self.saved + Self::SAVE_EVERY_MS) {
+                self.save();
             }
             return live;
         }
         let Some(at) = self.data["at"].as_u64().filter(|at| *at <= now + AHEAD_MS && now.saturating_sub(*at) < Self::FORGET_MS) else {
-            return Value::Null;
+            return menu;
         };
         if at != self.saved {
             self.save();
@@ -2772,14 +2774,16 @@ mod tests {
     }
 
     #[test]
-    fn last_readings_survive_the_menu_and_a_restart() {
+    fn last_readings_go_on_in_the_menu_and_after_a_restart() {
         let dir = std::env::temp_dir().join(format!("melvordeck-test-{}", std::process::id()));
         let file = dir.join("state/last-reading.json");
         let mut seen = LastSeen::load(Some(file.clone()));
+        let menu = json!({"version": 1, "at": 1_010_000, "reading": {"State": "menu"}});
+        assert_eq!(seen.follow(Some(menu.clone()), 1_010_100), menu, "nothing known yet");
         seen.follow(Some(reading(1_000_000, 500.0, &[])), 1_000_100);
         seen.follow(Some(reading(1_005_000, 495.0, &[])), 1_005_100);
-        let menu = json!({"version": 1, "at": 1_010_000, "reading": {"State": "menu"}});
-        assert_eq!(seen.follow(Some(menu.clone()), 1_010_100), menu);
+        let in_menu = seen.follow(Some(menu), 1_010_100);
+        assert!(away(&in_menu) && in_menu["at"] == 1_005_000 && in_menu["reading"]["Resource"] == "Dough");
         let closed = seen.follow(None, 1_030_000);
         assert_eq!(closed["at"], 1_005_000);
         assert_eq!(LastSeen::load(Some(file.clone())).follow(None, 1_030_000), closed);
