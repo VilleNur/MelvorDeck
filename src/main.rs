@@ -197,6 +197,8 @@ struct CountdownTrack {
     last_at: u64,
     anchors: HashMap<&'static str, Anchor>,
     active_drains: HashMap<String, Anchor>,
+    /// Which of the drains are potions. The activity goes on without those.
+    potions: HashSet<String>,
     /// Timers stand still from here on, because a closed game does.
     until: Option<f64>,
 }
@@ -300,6 +302,7 @@ impl CountdownTrack {
                     }
                 }
                 self.active_drains.retain(|k, _| seen.contains(k));
+                self.potions = arr.iter().filter(|d| d["Potion"] == true).filter_map(|d| d["Name"].as_str()).map(String::from).collect();
             } else {
                 self.active_drains.clear();
             }
@@ -341,7 +344,16 @@ impl CountdownTrack {
         self.anchors.get(channel).map(|a| self.left(a, now))
     }
 
-    /// Returns all currently draining active items sorted soonest-first.
+    fn is_potion(&self, name: &str) -> bool {
+        self.potions.contains(name)
+    }
+
+    /// What runs out first: a material, or a potion if those are wanted and it is sooner.
+    fn supply(&self, data: &Value, now: u64, cfg: &Config) -> Option<(String, f64)> {
+        self.active_drains_list(data, now).into_iter().find(|(name, _)| cfg.potions || !self.is_potion(name))
+    }
+
+    /// Returns all currently draining active items sorted soonest-first, potions included.
     /// Falls back cleanly to single `reading.Resource` when connected to MelvorDeck <= 0.6.0.
     fn active_drains_list(&self, data: &Value, now: u64) -> Vec<(String, f64)> {
         if !self.active_drains.is_empty() {
@@ -497,6 +509,7 @@ struct Config {
     overview_max_sec: f64,
     adaptive_rows: bool,
     multi_active_drains: bool,
+    potions: bool,
     ov_active: OverviewMode,
     ov_level: OverviewMode,
     ov_farming: OverviewMode,
@@ -568,6 +581,7 @@ impl Config {
             overview_max_sec: Some(f("overviewMaxHours", 15.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
             adaptive_rows: b("adaptiveRows", true),
             multi_active_drains: b("multiActiveDrains", false),
+            potions: b("trackPotions", false),
             ov_active: OverviewMode::from_setting(s, "ovActive", "n4Active"),
             ov_level: OverviewMode::from_setting(s, "ovLevel", "n4Level"),
             ov_farming: OverviewMode::from_setting(s, "ovFarming", "n4Farming"),
@@ -1534,7 +1548,21 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
     if cfg.ov_active != OverviewMode::Off {
         let is_pin = cfg.ov_active == OverviewMode::Pin;
         if state == "active" {
-            let drains = track.active_drains_list(data, now);
+            let (potions, drains): (Vec<_>, Vec<_>) =
+                track.active_drains_list(data, now).into_iter().partition(|(name, _)| track.is_potion(name));
+            for (name, t) in potions.into_iter().filter(|_| cfg.potions) {
+                let warn = cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec;
+                push(OverviewRow {
+                    pinned: false,
+                    pin_order: 0,
+                    sort_key: t,
+                    label: name,
+                    value: format_eta_compact(t),
+                    value_wide: format_eta(t),
+                    color: if warn { "#ff7b72" } else { "#ffcc72" },
+                    highlight: warn,
+                });
+            }
             if !drains.is_empty() {
                 let take_n = if cfg.multi_active_drains { max_rows } else { 1 };
                 for (idx, (name, t)) in drains.into_iter().take(take_n).enumerate() {
@@ -1868,17 +1896,16 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
 
     if cfg.active_warn_sec > 0.0
         && r["State"].as_str() == Some("active")
-        && let Some(t) = track.remaining("active", now)
+        && let Some((res, t)) = track.supply(data, now, cfg)
         && t <= cfg.active_warn_sec
     {
-        let res = r["Resource"].as_str().unwrap_or(skill);
         candidates.push(Alert {
             kind: "active",
             severity: Severity::Critical,
             eta_sec: t,
             header: "RUNS OUT".into(),
             value: format_eta(t),
-            detail: res.into(),
+            detail: res,
             glyph: Glyph::Gem,
         });
     }
@@ -2071,9 +2098,11 @@ fn build_scene(
             "waiting" => single("MELVOR II", "Learning", skill, "#99b3ce", Glyph::Gem, overlay, page),
             "unsupported" => single("MELVOR II", "No data", skill, "#99b3ce", Glyph::Gem, overlay, page),
             "active" => {
-                if let Some(t) = track.remaining("active", now) {
+                if let Some((res, t)) =
+                    track.supply(data, now, cfg).filter(|(name, _)| !track.is_potion(name) || !data["astrology"].is_object())
+                {
                     let color = if cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec { cfg.crit_color.as_str() } else { "#ffcc72" };
-                    single("RUNS OUT", &format_eta(t), r["Resource"].as_str().unwrap_or(skill), color, Glyph::Gem, overlay, page)
+                    single("RUNS OUT", &format_eta(t), &res, color, Glyph::Gem, overlay, page)
                 } else if data["astrology"].is_object() {
                     let astro = &data["astrology"];
                     let cname = astro["Constellation"].as_str().unwrap_or("Astrology");
@@ -2964,6 +2993,37 @@ mod tests {
             let list = track.active_drains_list(&d, at);
             assert!(list.len() == 1 && list[0].1 <= 300.0, "{list:?}");
         }
+    }
+
+    #[test]
+    fn potions_are_left_out_unless_wanted() {
+        let mut data = reading(1_000_000, 5_000.0, &[]);
+        data["activeDrains"] = json!([{"Name": "Cooking Potion", "Seconds": 300.0, "Potion": true}, {"Name": "Dough", "Seconds": 5_000.0}]);
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, 1_000_100);
+        let look = |data: &Value, track: &CountdownTrack, settings: Value| {
+            let cfg = Config::from(&settings);
+            let rows: Vec<String> = overview_rows(data, track, 1_000_100, &cfg, 4).into_iter().map(|r| r.label).collect();
+            let alerts: Vec<String> = current_alerts(data, track, 1_000_100, &cfg).into_iter().map(|a| a.detail).collect();
+            let view = match build_scene(data, track, 1_000_100, View::Active, &HashSet::new(), &cfg, false, None, false, None) {
+                Scene::Single { detail, .. } => detail,
+                _ => panic!("one timer expected"),
+            };
+            (rows.join(","), alerts.join(","), view)
+        };
+        let is = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(look(&data, &track, json!({})), is("Dough", "", "Dough"));
+        assert_eq!(look(&data, &track, json!({"multiActiveDrains": true})), is("Dough", "", "Dough"));
+        assert_eq!(look(&data, &track, json!({"trackPotions": true})), is("Cooking Potion,Dough", "Cooking Potion", "Cooking Potion"));
+
+        // An activity that uses nothing but a potion, such as Thieving without food.
+        data["reading"]["Resource"] = json!("");
+        data["reading"].as_object_mut().unwrap().remove("Seconds");
+        data["activeDrains"].as_array_mut().unwrap().pop();
+        let mut only = CountdownTrack::default();
+        only.ingest(&data, 1_000_100);
+        let (rows, alerts, view) = look(&data, &only, json!({}));
+        assert!(!rows.contains("Potion") && alerts.is_empty() && !view.contains("Potion"), "{rows} {alerts} {view}");
     }
 
     /// Readings of a character, and the answer when the game is closed after them.

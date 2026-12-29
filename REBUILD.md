@@ -35,6 +35,7 @@
 | Closed timers stop at the game's own limit (`offlineMax`) | The game makes no progress after it |
 | The overview hides timers over 15 hours, and petting and maintenance are off (0.10) | Asked for: they need no attention now. A pinned row or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
 | One timer for an activity's materials, the first to run out (0.10) | Everything stops then. The others are an option |
+| Potions are off (0.10) | The activity goes on without them. The mod marks worn items that a Herblore recipe makes, since items aren't marked as potions. Potions used up as ingredients still count |
 | Banners are known by number and time | Numbers start again with every game start |
 | Food use comes from the recipe (`Recipe.Eats`) | The game's feeding uses that, not the modified value in `Stats` |
 | Bank full and failed purchases come from the event log's moves too | The game joins repeats to the old entry, so a second one was missed |

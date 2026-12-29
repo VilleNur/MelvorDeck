@@ -75,6 +75,13 @@ twice.Spend("Dough", 100, -10);
 twice.Spend("Dough", 50, -10);
 Check(twice.Drains(4) is { Count: 1 } one && one[0].Seconds == 300, "same name twice keeps the soonest");
 
+var potion = new Estimate(60);
+potion.Spend("Cooking Potion", 10, -10, potion: true);
+Check(potion.Result("Cooking").Seconds == null, "a potion alone doesn't stop the activity");
+potion.Spend("Dough", 100, -10);
+Check(potion.Result("Cooking") is { Resource: "Dough", Seconds: 600 }, "the activity stops with its material, not its potion");
+Check(potion.Drains(1) is { Count: 2 } both && both[0] is { Name: "Cooking Potion", Potion: true } && both[1].Potion == null, "potions are marked and leave room for materials");
+
 // Arguments: a folder for test files, and to check the built mod: the game's data folder, the loader and the mod.
 if (args.Length is not (1 or 4) || !OperatingSystem.IsLinux()) throw new Exception("arguments: <test folder> [<game data> <loader> <mod>]");
 if (args.Length == 4) GameApi.Check(args[1], args[2], args[3]);

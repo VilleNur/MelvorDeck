@@ -11,6 +11,7 @@ using GamesByMalcs.Melvor2.Entities.Astrology;
 using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.Farming;
 using GamesByMalcs.Melvor2.Entities.Fishing;
+using GamesByMalcs.Melvor2.Entities.Herblore;
 using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Thieving;
 using GamesByMalcs.Melvor2.EventLog;
@@ -27,6 +28,7 @@ public sealed class Mod : IMod
     private ModSettings _settings = new();
     private SettingsWindow? _window;
     private Game? _hookedGame;
+    private (Game? Of, HashSet<Item> Items) _potions = (null, []);
     private ThievingActionComponent? _hookedThieving;
     private FishingActionComponent? _hookedFishing;
     private SlayerTasksComponent? _hookedSlayer;
@@ -384,7 +386,7 @@ public sealed class Mod : IMod
             foreach (var (item, samples) in b.Period.Equipables)
             {
                 double net = Sum(samples, b.Start, b.End);
-                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net);
+                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net, IsPotion(game, item));
             }
         }
 
@@ -406,6 +408,19 @@ public sealed class Mod : IMod
             Target = xr.Target,
             LevelSeconds = xr.LevelSeconds
         }, bankEst.Drains(4));
+    }
+
+    /// <summary>What Herblore can brew. The items themselves aren't marked as potions.</summary>
+    private bool IsPotion(Game game, Item item)
+    {
+        if (_potions.Of != game)
+            _potions = (game, game.Entities.GetAllObjects().OfType<HerbloreEntity>()
+                .SelectMany(h => h.Action.ActivePotionGroups.Values)
+                .SelectMany(group => group.ActivePotions.Keys)
+                .SelectMany(recipe => recipe.Products)
+                .Select(product => product.Item)
+                .ToHashSet());
+        return _potions.Items.Contains(item);
     }
 
     private readonly record struct SampleWindow(IReadOnlyTrackerPeriod Period, int Start, int End, double DurationSec);

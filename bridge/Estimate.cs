@@ -71,7 +71,8 @@ internal record NoticeReading(
 
 internal record DrainItem(
     string Name,
-    double Seconds);
+    double Seconds,
+    bool? Potion = null);
 
 internal record Payload(
     Reading Reading,
@@ -93,17 +94,20 @@ internal sealed class Estimate(double duration)
     private bool capped;
     private readonly List<DrainItem> drains = new();
 
-    public void Spend(string name, double stock, double change)
+    /// <summary>A potion goes in the list only: the activity goes on without it.</summary>
+    public void Spend(string name, double stock, double change, bool potion = false)
     {
         if (change >= 0 || stock < 0 || duration <= 0) return;
         double eta = stock * duration / -change;
         if (!double.IsFinite(eta)) return;
-        drains.Add(new DrainItem(name, eta));
+        drains.Add(new DrainItem(name, eta, potion ? true : null));
+        if (potion) return;
         if (seconds <= eta) return;
         resource = name;
         seconds = eta;
     }
 
+    /// <summary>The soonest materials and the soonest potions, up to max of each.</summary>
     public IReadOnlyList<DrainItem>? Drains(int max = 4)
     {
         if (drains.Count == 0 || max <= 0) return null;
@@ -111,7 +115,9 @@ internal sealed class Estimate(double duration)
             .OrderBy(d => d.Seconds)
             .ThenBy(d => d.Name, StringComparer.Ordinal)
             .DistinctBy(d => d.Name) // two items may share a name: the first to run out counts
-            .Take(max)
+            .GroupBy(d => d.Potion)
+            .SelectMany(kind => kind.Take(max))
+            .OrderBy(d => d.Seconds)
             .ToArray();
     }
 
