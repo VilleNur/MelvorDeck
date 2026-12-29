@@ -45,6 +45,7 @@
 | Alert style "No sign" still sounds (0.11) | The sound has its own switch |
 | The timer list is the only view (0.12) | The other views (supplies, level, farming, ranching) repeated it and nobody used them. Changing, ordering and cycling views went too. A tap now clears the warning instead |
 | Of several materials only the first to run out, without an option (0.12) | The activity stops then, so the others say nothing |
+| A crop that got ready while the game was closed says "Wheat, Ready, Harvest" (0.14.2) | "1+ ready, Next up" wasn't understood |
 | With nothing to clear, a tap shows the timers that come after those on the key, without the hour limit, for 15 seconds (0.14) | To check before bedtime what comes next. No option for it |
 | Few options with short names (0.13) | Asked for. Icon, bigger text and hiding levels out of reach are always on; font, frame, blink time, dot and tinted background are gone. Banners for mastery ranks and Slayer tasks are off by default |
 | Help in the game window is text below the row, not a tooltip (0.13) | The game draws tooltips without a background and on one line |

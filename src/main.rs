@@ -195,11 +195,9 @@ fn away_until(data: &Value) -> f64 {
     data["at"].as_f64().unwrap_or(0.0) + num(data, "offlineMax").filter(|s| *s > 0.0).unwrap_or(86400.0) * 1000.0
 }
 
-/// How many plots are ready. While the game is closed it can be more than is known.
-fn ready_plots(farm: &Value) -> Option<(String, bool)> {
-    let n = farm["ReadyCount"].as_u64().filter(|n| *n > 0)?;
-    let more = farm["AtLeast"] == true;
-    Some((format!("{n}{}", if more { "+" } else { "" }), n == 1 && !more))
+/// How many plots are ready. While the game is closed it can be more than that.
+fn ready_plots(farm: &Value) -> Option<u64> {
+    farm["ReadyCount"].as_u64().filter(|n| *n > 0)
 }
 
 /// Empty plots, if they are wanted.
@@ -1434,14 +1432,20 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 highlight: true,
             });
         }
-        if let Some((ready, _)) = ready_plots(&data["farming"]) {
+        if let Some(ready) = ready_plots(&data["farming"]) {
+            // While the game is closed only the crop that was next is known, not how many are ready.
+            let (label, value) = match data["farming"]["NextCrop"].as_str() {
+                Some(crop) if away(data) && ready == 1 && data["farming"]["AtLeast"] == true && !crop.is_empty() => (crop, "Ready".into()),
+                _ if data["farming"]["AtLeast"] == true || ready > 9 => ("Farm", "Ready".into()),
+                _ => ("Farm", format!("{ready} ready")),
+            };
             push(OverviewRow {
                 pinned: is_pin,
                 pin_order: 2,
                 sort_key: 0.0,
-                label: "Farm".into(),
-                value: format!("{ready} rdy"),
-                value_wide: format!("{ready} ready"),
+                label: label.into(),
+                value: value.clone(),
+                value_wide: value,
                 color: "#ffa657",
                 highlight: true,
             });
@@ -1703,9 +1707,9 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
 
     let farm = &data["farming"];
     if cfg.alert_farming_ready
-        && let Some((ready, one)) = ready_plots(farm)
+        && let Some(ready) = ready_plots(farm)
     {
-        let val = format!("{ready} plot{}", if one { "" } else { "s" });
+        let val = format!("{ready} plot{}", if ready == 1 { "" } else { "s" });
         candidates.push(Alert {
             kind: "farm",
             severity: Severity::Attention,
@@ -1825,7 +1829,14 @@ fn build_scene(
         }
         [row] => {
             let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
-            single(&row.label, &row.value_wide, if cfg.later { "Later" } else { "Next up" }, row.color, glyph, overlay)
+            let detail = match (row.pin_order, row.label.as_str()) {
+                _ if row.sort_key == f64::MAX => "",
+                _ if row.sort_key > 0.0 => ["Next up", "Later"][cfg.later as usize],
+                (2, "Plots") => "Plant",
+                (2, _) => "Harvest",
+                _ => "Now",
+            };
+            single(&row.label, &row.value_wide, detail, row.color, glyph, overlay)
         }
         _ => {
             let max_rows = rows.len().clamp(2, max_rows);
@@ -2375,6 +2386,20 @@ mod tests {
     }
 
     #[test]
+    fn a_ready_crop_says_what_to_do() {
+        let look = |farm: Value, away: bool| {
+            let data = json!({"version": 1, "at": 1_000_000, "away": away, "reading": {"State": "idle"}, "farming": farm});
+            match build_scene(&data, &CountdownTrack::default(), 1_000_100, &HashSet::new(), &Config::from(&json!({})), false, None) {
+                Scene::Single { header, value, detail, .. } => format!("{header}|{value}|{detail}"),
+                _ => panic!("one row expected"),
+            }
+        };
+        assert_eq!(look(json!({"ReadyCount": 1, "AtLeast": true, "NextCrop": "Wheat"}), true), "Wheat|Ready|Harvest");
+        assert_eq!(look(json!({"ReadyCount": 3, "AtLeast": true, "NextCrop": "Wheat"}), true), "Farm|Ready|Harvest");
+        assert_eq!(look(json!({"ReadyCount": 2, "NextCrop": "Wheat"}), false), "Farm|2 ready|Harvest");
+    }
+
+    #[test]
     fn milestones_are_off_unless_wanted() {
         let data = json!({"notices": [
             {"Id": 1, "Kind": "mastery", "Title": "T", "Detail": "D", "At": 1},
@@ -2799,7 +2824,7 @@ mod tests {
         assert!(rows[0] == "Carrot 10:00" && rows.contains(&"Limit 1h 50m".to_string()), "{rows:?}");
         let (left, rows) = after(1300);
         assert_eq!(left, 2300);
-        assert!(rows.contains(&"Farm 1+ ready".to_string()), "{rows:?}");
+        assert!(rows.contains(&"Carrot Ready".to_string()), "{rows:?}");
         assert_eq!(after(4000).0, 0);
         let (_, rows) = after(7300);
         assert!(rows.contains(&"Limit Full".to_string()), "{rows:?}");
