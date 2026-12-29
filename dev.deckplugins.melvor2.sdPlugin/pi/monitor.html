@@ -50,6 +50,7 @@
     </div>
     <label class="check"><input data-option type="checkbox" id="multiActiveDrains" /> Every material of an activity, not only the first to run out</label>
     <label class="check"><input data-option type="checkbox" id="trackPotions" /> Potions in use</label>
+    <label class="check"><input data-option type="checkbox" id="hideFarLevels" checked /> Hide a level when supplies end before it</label>
     <hr class="sep" />
     <div class="muted" style="margin-bottom:4px"><b>Pin</b> = always at the top, also when far away · <b>Auto</b> = the soonest ones, within the hours above</div>
     <div class="row">
@@ -64,8 +65,8 @@
       <label for="ovLevel">Next level</label>
       <select data-ov id="ovLevel" data-legacy="n4Level">
         <option value="pin">Pin (Always show)</option>
-        <option value="auto" selected>Auto (Soonest)</option>
-        <option value="off">Hide</option>
+        <option value="auto">Auto (Soonest)</option>
+        <option value="off" selected>Hide</option>
       </select>
     </div>
     <div class="row">
@@ -215,6 +216,13 @@
 
   <details class="box">
     <summary>Appearance &amp; Readability</summary>
+    <div class="row">
+      <label for="timeStyle">Timers show</label>
+      <select data-option id="timeStyle">
+        <option value="left">Time left (1h 20m)</option>
+        <option value="clock">Finish time (21:40), within 24 hours</option>
+      </select>
+    </div>
     <label class="check"><input data-option type="checkbox" id="largeText" checked /> Large high-contrast timers</label>
     <label class="check"><input data-option type="checkbox" id="showIcon" checked /> Show top icon on single views (uncheck for bigger numbers)</label>
     <div class="row">
@@ -238,16 +246,17 @@
     </div>
   </details>
 
+  <label class="check"><input data-option type="checkbox" id="holdStarts" checked /> Holding starts Melvor when it is closed</label>
   <p class="muted">
-    <b>Key:</b> Tap clears banner, peeks past takeover, or cycles views; Hold (0.5 s) clears all &amp; jumps to Primary.<br/>
-    <b>Dial:</b> Turn flips views; Tap strip clears/advances; Press knob or Long-touch clears all &amp; returns to Primary.
+    <b>Key:</b> Tap clears banner, peeks past takeover, or cycles views; Hold (0.5 s) clears all &amp; jumps to Primary, and starts Melvor when it is closed.<br/>
+    <b>Dial:</b> Turn flips views; Tap strip clears/advances; Press knob or Long-touch clears all &amp; returns to Primary. Long-touch also starts Melvor when it is closed.
   </p>
 
 <script>
 const ALL_VIEWS = [
   { id: "next4",    key: "pageNext4",    name: "Overview (Next 2–4)" },
   { id: "active",   key: "pageActive",   legacyKey: "pageAuto", name: "Active Supply / Astro" },
-  { id: "level",    key: "pageLevel",    name: "Next Skill Level" },
+  { id: "level",    key: "pageLevel",    name: "Next Skill Level", off: true },
   { id: "farming",  key: "pageFarming",  name: "Farming & Wine" },
   { id: "ranching", key: "pageRanching", name: "Ranching & GP" },
 ];
@@ -290,7 +299,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
   function isEnabled(v) {
     if (settings[v.key] !== undefined) return Boolean(settings[v.key]);
     if (v.legacyKey && settings[v.legacyKey] !== undefined) return Boolean(settings[v.legacyKey]);
-    return true;
+    return !v.off;
   }
 
   const listEl = document.getElementById("viewList");
@@ -423,7 +432,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
       else el.value = el.defaultValue;
     }
     for (const el of document.querySelectorAll("[data-ov]"))
-      el.value = settings[el.id] ?? (settings[el.dataset.legacy] === false ? "off" : "auto");
+      el.value = settings[el.id] ?? ((settings[el.dataset.legacy] ?? el.id !== "ovLevel") ? "auto" : "off");
     syncCycleUi();
     syncSoundUi();
   }

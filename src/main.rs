@@ -16,8 +16,11 @@ const STRIP_LAYOUT: &str = "layouts/melvor-strip.json";
 const OFFLINE: &str = "Offline";
 const NAME: &str = "melvor-deck-v1.json";
 const GAME: &str = "MelvorIdle2.x86_64";
+const STEAM_URL: &str = "steam://rungameid/3218350";
 const HOLD: Duration = Duration::from_millis(500);
 const STALE_MS: u64 = 6000;
+/// How long the game may take to appear before holding the key starts it again.
+const START_AGAIN: Duration = Duration::from_secs(30);
 /// How far ahead of our clock reading a snapshot may be: the game can publish between
 /// the two, and that must not count as "no signal".
 const AHEAD_MS: u64 = 2000;
@@ -47,6 +50,20 @@ fn game_file(pid: u32, exe: &str) -> Option<PathBuf> {
         return None;
     }
     Some(process.join(format!("root/run/user/{uid}/{NAME}")))
+}
+
+fn game_running() -> bool {
+    std::fs::read_dir("/proc").is_ok_and(|dir| {
+        dir.flatten().filter_map(|e| e.file_name().to_string_lossy().parse().ok()).any(|pid| game_file(pid, GAME).is_some())
+    })
+}
+
+/// Ask Steam to start the game, with the launch options set there. Steam starts too if it isn't running.
+fn start_game() -> std::io::Result<()> {
+    let mut cmd = deck_sdk::separate_command("steam");
+    let mut child = cmd.arg(STEAM_URL).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[derive(Default)]
@@ -344,6 +361,26 @@ impl CountdownTrack {
         self.anchors.get(channel).map(|a| self.left(a, now))
     }
 
+    /// The activity stops for lack of a material before the next level.
+    fn level_out_of_reach(&self, data: &Value, now: u64) -> bool {
+        let stops = self.active_drains_list(data, now).into_iter().find(|(name, _)| !self.is_potion(name));
+        matches!((stops, self.remaining("level", now)), (Some((_, stop)), Some(level)) if stop < level)
+    }
+
+    /// When a timer ends, for those that end within a day and are still running.
+    fn end(&self, t: f64, now: u64, cfg: &Config) -> Option<String> {
+        let runs = self.until.is_none_or(|u| u > now as f64);
+        (cfg.finish_times && runs && t > 0.0 && t < 86_400.0).then(|| clock(now / 1000 + t.ceil() as u64))?
+    }
+
+    fn eta(&self, t: f64, now: u64, cfg: &Config) -> String {
+        self.end(t, now, cfg).unwrap_or_else(|| format_eta(t))
+    }
+
+    fn eta_compact(&self, t: f64, now: u64, cfg: &Config) -> String {
+        self.end(t, now, cfg).unwrap_or_else(|| format_eta_compact(t))
+    }
+
     fn is_potion(&self, name: &str) -> bool {
         self.potions.contains(name)
     }
@@ -409,14 +446,15 @@ enum OverviewMode {
 }
 
 impl OverviewMode {
-    fn from_setting(s: &Value, key: &str, legacy_bool_key: &str) -> Self {
+    fn from_setting(s: &Value, key: &str, legacy_bool_key: &str, default: Self) -> Self {
         match s[key].as_str() {
             Some("pin") => Self::Pin,
             Some("auto") => Self::Auto,
             Some("off") => Self::Off,
             _ => match s[legacy_bool_key].as_bool() {
                 Some(false) => Self::Off,
-                _ => Self::Auto,
+                Some(true) => Self::Auto,
+                None => default,
             },
         }
     }
@@ -510,6 +548,10 @@ struct Config {
     adaptive_rows: bool,
     multi_active_drains: bool,
     potions: bool,
+    hide_far_levels: bool,
+    /// Show when timers end instead of how long is left.
+    finish_times: bool,
+    hold_starts: bool,
     ov_active: OverviewMode,
     ov_level: OverviewMode,
     ov_farming: OverviewMode,
@@ -574,7 +616,7 @@ impl Config {
             auto_return_sec: f("autoReturnSec", 0.0, 3600.0),
             page_next4: b("pageNext4", true),
             page_active,
-            page_level: b("pageLevel", true),
+            page_level: b("pageLevel", false),
             page_farming: b("pageFarming", true),
             page_ranching: b("pageRanching", true),
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
@@ -582,12 +624,15 @@ impl Config {
             adaptive_rows: b("adaptiveRows", true),
             multi_active_drains: b("multiActiveDrains", false),
             potions: b("trackPotions", false),
-            ov_active: OverviewMode::from_setting(s, "ovActive", "n4Active"),
-            ov_level: OverviewMode::from_setting(s, "ovLevel", "n4Level"),
-            ov_farming: OverviewMode::from_setting(s, "ovFarming", "n4Farming"),
-            ov_wine: OverviewMode::from_setting(s, "ovWine", "n4Wine"),
-            ov_ranching: OverviewMode::from_setting(s, "ovRanching", "n4Ranching"),
-            ov_money: OverviewMode::from_setting(s, "ovMoney", "n4Money"),
+            hide_far_levels: b("hideFarLevels", true),
+            finish_times: s["timeStyle"] == "clock",
+            hold_starts: b("holdStarts", true),
+            ov_active: OverviewMode::from_setting(s, "ovActive", "n4Active", OverviewMode::Auto),
+            ov_level: OverviewMode::from_setting(s, "ovLevel", "n4Level", OverviewMode::Off),
+            ov_farming: OverviewMode::from_setting(s, "ovFarming", "n4Farming", OverviewMode::Auto),
+            ov_wine: OverviewMode::from_setting(s, "ovWine", "n4Wine", OverviewMode::Auto),
+            ov_ranching: OverviewMode::from_setting(s, "ovRanching", "n4Ranching", OverviewMode::Auto),
+            ov_money: OverviewMode::from_setting(s, "ovMoney", "n4Money", OverviewMode::Auto),
             alert_style: AlertStyle::from_settings(s),
             alert_blink_sec: f("alertBlinkSec", 0.0, 3600.0),
             crit_color: s["critColor"].as_str().and_then(valid_hex).unwrap_or_else(|| "#ff4d4d".into()),
@@ -758,6 +803,17 @@ enum Scene {
         extra: usize,
         bright: bool,
     },
+}
+
+/// The local time of day, from seconds since 1970.
+fn clock(at: u64) -> Option<String> {
+    let at = libc::time_t::try_from(at).ok()?;
+    // SAFETY: tm is plain numbers and a pointer, all fine as zero; both pointers are valid for the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&at, &mut tm).is_null()).then_some(tm)
+    }?;
+    Some(format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
 }
 
 fn format_eta(seconds: f64) -> String {
@@ -1557,8 +1613,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     pin_order: 0,
                     sort_key: t,
                     label: name,
-                    value: format_eta_compact(t),
-                    value_wide: format_eta(t),
+                    value: track.eta_compact(t, now, cfg),
+                    value_wide: track.eta(t, now, cfg),
                     color: if warn { "#ff7b72" } else { "#ffcc72" },
                     highlight: warn,
                 });
@@ -1572,8 +1628,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         pin_order: 0,
                         sort_key: t,
                         label: name,
-                        value: format_eta_compact(t),
-                        value_wide: format_eta(t),
+                        value: track.eta_compact(t, now, cfg),
+                        value_wide: track.eta(t, now, cfg),
                         color: if warn { "#ff7b72" } else { "#ffcc72" },
                         highlight: warn,
                     });
@@ -1597,8 +1653,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         pin_order: 0,
                         sort_key: t,
                         label: astro["Constellation"].as_str().filter(|s| !s.is_empty()).unwrap_or("Astro").to_string(),
-                        value: format_eta_compact(t),
-                        value_wide: format_eta(t),
+                        value: track.eta_compact(t, now, cfg),
+                        value_wide: track.eta(t, now, cfg),
                         color: "#d2a8ff",
                         highlight: false,
                     });
@@ -1651,6 +1707,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
         let is_pin = cfg.ov_level == OverviewMode::Pin;
         if state == "active"
             && let Some(t) = track.remaining("level", now)
+            && (is_pin || !cfg.hide_far_levels || !track.level_out_of_reach(data, now))
         {
             let lbl = match r["Target"].as_u64() {
                 Some(n) if n > 0 => format!("Lvl {n}"),
@@ -1661,8 +1718,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pin_order: 1,
                 sort_key: t,
                 label: lbl,
-                value: if t > 0.0 { format_eta_compact(t) } else { "Done".into() },
-                value_wide: if t > 0.0 { format_eta(t) } else { "Done".into() },
+                value: if t > 0.0 { track.eta_compact(t, now, cfg) } else { "Done".into() },
+                value_wide: if t > 0.0 { track.eta(t, now, cfg) } else { "Done".into() },
                 color: "#68ebc6",
                 highlight: false,
             });
@@ -1708,8 +1765,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pin_order: 2,
                 sort_key: t,
                 label: crop.to_string(),
-                value: format_eta_compact(t),
-                value_wide: format_eta(t),
+                value: track.eta_compact(t, now, cfg),
+                value_wide: track.eta(t, now, cfg),
                 color: "#7ee787",
                 highlight: false,
             });
@@ -1738,8 +1795,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pin_order: 3,
                 sort_key: t,
                 label: item.to_string(),
-                value: format_eta_compact(t),
-                value_wide: format_eta(t),
+                value: track.eta_compact(t, now, cfg),
+                value_wide: track.eta(t, now, cfg),
                 color: if warn { "#ff7b72" } else { "#d2a8ff" },
                 highlight: warn,
             });
@@ -1785,8 +1842,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     pin_order: 4,
                     sort_key: t,
                     label: food.to_string(),
-                    value: format_eta_compact(t),
-                    value_wide: format_eta(t),
+                    value: track.eta_compact(t, now, cfg),
+                    value_wide: track.eta(t, now, cfg),
                     color: if warn { "#ff7b72" } else { "#79c0ff" },
                     highlight: warn,
                 });
@@ -1815,8 +1872,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 pin_order: 5,
                 sort_key: t,
                 label: "GP".into(),
-                value: format_eta_compact(t),
-                value_wide: format_eta(t),
+                value: track.eta_compact(t, now, cfg),
+                value_wide: track.eta(t, now, cfg),
                 color: if warn { "#ff7b72" } else { "#f2cc60" },
                 highlight: warn,
             });
@@ -1855,8 +1912,8 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
             pin_order: 6,
             sort_key: t,
             label: "Limit".into(),
-            value: if full { "Full".into() } else { format_eta_compact(t) },
-            value_wide: if full { "Full".into() } else { format_eta(t) },
+            value: if full { "Full".into() } else { track.eta_compact(t, now, cfg) },
+            value_wide: if full { "Full".into() } else { track.eta(t, now, cfg) },
             color: if full { "#ffa657" } else { "#99b3ce" },
             highlight: full,
         });
@@ -1892,7 +1949,6 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
     }
     let mut candidates: Vec<Alert> = Vec::new();
     let r = &data["reading"];
-    let skill = r["Skill"].as_str().unwrap_or("");
 
     if cfg.active_warn_sec > 0.0
         && r["State"].as_str() == Some("active")
@@ -1904,7 +1960,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "RUNS OUT".into(),
-            value: format_eta(t),
+            value: track.eta(t, now, cfg),
             detail: res,
             glyph: Glyph::Gem,
         });
@@ -1920,7 +1976,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "WINE LOW".into(),
-            value: format_eta(t),
+            value: track.eta(t, now, cfg),
             detail: item.into(),
             glyph: Glyph::Wine,
         });
@@ -1936,7 +1992,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "FOOD LOW".into(),
-            value: format_eta(t),
+            value: track.eta(t, now, cfg),
             detail: item.into(),
             glyph: Glyph::Paw,
         });
@@ -1952,7 +2008,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
             severity: Severity::Critical,
             eta_sec: t,
             header: "GP LOW".into(),
-            value: format_eta(t),
+            value: track.eta(t, now, cfg),
             detail: format!("{} net", format_rate(net)),
             glyph: Glyph::Coin,
         });
@@ -2102,14 +2158,14 @@ fn build_scene(
                     track.supply(data, now, cfg).filter(|(name, _)| !track.is_potion(name) || !data["astrology"].is_object())
                 {
                     let color = if cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec { cfg.crit_color.as_str() } else { "#ffcc72" };
-                    single("RUNS OUT", &format_eta(t), &res, color, Glyph::Gem, overlay, page)
+                    single("RUNS OUT", &track.eta(t, now, cfg), &res, color, Glyph::Gem, overlay, page)
                 } else if data["astrology"].is_object() {
                     let astro = &data["astrology"];
                     let cname = astro["Constellation"].as_str().unwrap_or("Astrology");
                     if astro["IsMaxed"].as_bool() == Some(true) {
                         single("ASTRO MAXED", "All nodes", cname, "#68ebc6", Glyph::Star, overlay, page)
                     } else if let Some(mt) = track.remaining("astro_max", now) {
-                        single("ASTRO MAX", &format_eta(mt), cname, "#d2a8ff", Glyph::Star, overlay, page)
+                        single("ASTRO MAX", &track.eta(mt, now, cfg), cname, "#d2a8ff", Glyph::Star, overlay, page)
                     } else {
                         single("ASTROLOGY", "Studying", cname, "#d2a8ff", Glyph::Star, overlay, page)
                     }
@@ -2148,11 +2204,14 @@ fn build_scene(
                 "Max".into()
             } else {
                 match track.remaining("level", now) {
-                    Some(t) if t > 0.0 => format_eta(t),
+                    Some(t) if t > 0.0 => track.eta(t, now, cfg),
                     Some(_) => "Done".into(),
                     None => "No XP".into(),
                 }
             };
+            if cfg.hide_far_levels && track.level_out_of_reach(data, now) {
+                return single(&top, &value, "Out of reach", "#99b3ce", Glyph::Chevron, overlay, page);
+            }
             single(&top, &value, name, "#68ebc6", Glyph::Chevron, overlay, page)
         }
         View::Farming => {
@@ -2165,20 +2224,20 @@ fn build_scene(
                 && cfg.wine_warn_sec > 0.0
                 && t <= cfg.wine_warn_sec
             {
-                return single("WINE LOW", &format_eta(t), wine_item, &cfg.crit_color, Glyph::Wine, overlay, page);
+                return single("WINE LOW", &track.eta(t, now, cfg), wine_item, &cfg.crit_color, Glyph::Wine, overlay, page);
             }
             if let Some((ready, one)) = ready_plots(&data["farming"]) {
                 let val = format!("{ready} plot{}", if one { "" } else { "s" });
-                let detail = wine_t.map(|t| format!("Wine {}", format_eta(t))).unwrap_or_else(|| "Harvest crops".into());
+                let detail = wine_t.map(|t| format!("Wine {}", track.eta(t, now, cfg))).unwrap_or_else(|| "Harvest crops".into());
                 return single("FARM READY", &val, &detail, &cfg.attn_color, Glyph::Leaf, overlay, page);
             }
             if let Some(t) = wine_t {
-                let detail = if let Some(ft) = next_t { format!("Crop {}", format_eta(ft)) } else { wine_item.to_string() };
-                return single("WINE", &format_eta(t), &detail, "#d2a8ff", Glyph::Wine, overlay, page);
+                let detail = if let Some(ft) = next_t { format!("Crop {}", track.eta(ft, now, cfg)) } else { wine_item.to_string() };
+                return single("WINE", &track.eta(t, now, cfg), &detail, "#d2a8ff", Glyph::Wine, overlay, page);
             }
             if let Some(ft) = next_t {
                 let detail = if next_crop.is_empty() { "Next harvest" } else { next_crop };
-                return single("FARMING", &format_eta(ft), detail, "#7ee787", Glyph::Leaf, overlay, page);
+                return single("FARMING", &track.eta(ft, now, cfg), detail, "#7ee787", Glyph::Leaf, overlay, page);
             }
             single("FARMING", "All clear", "No crops", "#7ee787", Glyph::Leaf, overlay, page)
         }
@@ -2197,7 +2256,15 @@ fn build_scene(
             {
                 let color = if cfg.money_warn_sec > 0.0 && mt <= cfg.money_warn_sec { cfg.crit_color.as_str() } else { "#f2cc60" };
                 let net = data["money"]["NetPerHour"].as_f64().unwrap_or(0.0);
-                return single("GP RUNS OUT", &format_eta(mt), &format!("{} net", format_rate(net)), color, Glyph::Coin, overlay, page);
+                return single(
+                    "GP RUNS OUT",
+                    &track.eta(mt, now, cfg),
+                    &format!("{} net", format_rate(net)),
+                    color,
+                    Glyph::Coin,
+                    overlay,
+                    page,
+                );
             }
             if let Some(ft) = food_t {
                 let color = if cfg.food_warn_sec > 0.0 && ft <= cfg.food_warn_sec { cfg.crit_color.as_str() } else { "#79c0ff" };
@@ -2206,7 +2273,7 @@ fn build_scene(
                 } else {
                     food_item.to_string()
                 };
-                return single("RANCH FOOD", &format_eta(ft), &detail, color, Glyph::Paw, overlay, page);
+                return single("RANCH FOOD", &track.eta(ft, now, cfg), &detail, color, Glyph::Paw, overlay, page);
             }
             if let Some(net) = data["money"]["NetPerHour"].as_f64() {
                 let detail = format!("{} net", format_rate(net));
@@ -2273,6 +2340,8 @@ struct Key {
     last_cycle: Instant,
     pressed: Option<Instant>,
     held: bool,
+    /// It was held: start the game if it is closed.
+    start: bool,
     mem: Memory,
     /// Notices up to this time have had their sound.
     sounded_at: u64,
@@ -2303,6 +2372,7 @@ impl Key {
             last_cycle: now,
             pressed: None,
             held: false,
+            start: false,
             mem: Memory::default(),
             sounded_at: 0,
             first: true,
@@ -2356,6 +2426,12 @@ impl Key {
         self.mem.alerts.values_mut().for_each(|s| s.snoozed = true);
         self.preview_until = None;
         self.view = self.cfg.primary_view();
+    }
+
+    /// The key or the strip was held. Turning the dial's knob into a start button would be too easy to hit.
+    fn hold(&mut self, data: &Value) {
+        self.home(data);
+        self.start = self.cfg.hold_starts;
     }
 
     /// Bring the key up to date. Returns what to show and whether to play its sound.
@@ -2527,7 +2603,7 @@ fn handle(keys: &mut HashMap<String, Key>, deck: &Deck, event: Value, data: &Val
         }
         "touchTap" => {
             if event["payload"]["hold"].as_bool().unwrap_or(false) {
-                k.home(data);
+                k.hold(data);
                 deck.show_ok(&k.context);
             } else {
                 k.tap(data);
@@ -2544,6 +2620,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut feed = Feed::default();
     let mut track = CountdownTrack::default();
     let mut connected = false;
+    let mut started: Option<Instant> = None;
     let mut latest_data = Value::Null;
     let mut last_seen = LastSeen::load(LastSeen::default_file());
 
@@ -2580,8 +2657,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for key in keys.values_mut().filter(|k| k.visible) {
             if !key.held && key.pressed.is_some_and(|t| t.elapsed() >= HOLD) {
                 key.held = true;
-                key.home(&latest_data);
+                key.hold(&latest_data);
                 deck.show_ok(&key.context);
+            }
+            if std::mem::take(&mut key.start) && started.is_none_or(|t| t.elapsed() > START_AGAIN) && !game_running() {
+                started = Some(Instant::now());
+                if let Err(e) = start_game() {
+                    deck.log(&format!("MelvorDeck Monitor: could not run steam: {e}"));
+                    deck.show_alert(&key.context);
+                }
             }
             let (scene, sound) = key.update(&latest_data, &track, now);
             if sound {
@@ -2663,7 +2747,9 @@ mod tests {
         assert_eq!(rows4[3].label, "Flour");
 
         // Multi-ingredient OFF: only Sweet Dough from active skill, then Level, Farming, GP.
-        let cfg_single = Config::from(&json!({"overviewRows": "4", "multiActiveDrains": false, "overviewMaxHours": 0}));
+        let cfg_single = Config::from(
+            &json!({"overviewRows": "4", "multiActiveDrains": false, "overviewMaxHours": 0, "ovLevel": "auto", "hideFarLevels": false}),
+        );
         let rows_single = overview_rows(&data, &track, 10000, &cfg_single, 4);
         assert_eq!(rows_single[0].label, "Sweet Dough");
         assert_eq!(rows_single[1].label, "Lvl 80");
@@ -2695,7 +2781,7 @@ mod tests {
         track.ingest(&data, 10000);
 
         // Even while looking at Level view, low active supply triggers colored blinking border!
-        let cfg = Config::from(&json!({"alertStyle": "blink_border", "critColor": "#ff5ccd"}));
+        let cfg = Config::from(&json!({"alertStyle": "blink_border", "critColor": "#ff5ccd", "pageLevel": true}));
         let alerts = current_alerts(&data, &track, 10000, &cfg);
         let alert = alerts.first();
         assert!(alert.is_some());
@@ -2711,7 +2797,7 @@ mod tests {
         assert!(svg_off.contains(r##"stroke="#ff5ccd" stroke-width="3" opacity="0.35""##));
 
         // Takeover mode replaces Level view with RUNS OUT until snoozed!
-        let cfg_take = Config::from(&json!({"alertStyle": "takeover"}));
+        let cfg_take = Config::from(&json!({"alertStyle": "takeover", "pageLevel": true}));
         let scene_take = build_scene(&data, &track, 10000, View::Level, &HashSet::new(), &cfg_take, false, alert, true, alert);
         assert!(render_key(&scene_take).contains("RUNS OUT"));
         let scene_snoozed = build_scene(&data, &track, 10000, View::Level, &HashSet::new(), &cfg_take, false, alert, true, None);
@@ -2996,6 +3082,51 @@ mod tests {
     }
 
     #[test]
+    fn levels_are_off_unless_wanted() {
+        let mut data = reading(1_000_000, 5_000.0, &[]);
+        data["reading"]["Target"] = json!(73);
+        data["reading"]["LevelSeconds"] = json!(2000.0);
+        let mut track = CountdownTrack::default();
+        track.ingest(&data, 1_000_100);
+        let rows = |s: Value| overview_rows(&data, &track, 1_000_100, &Config::from(&s), 4).len();
+        assert_eq!((rows(json!({})), rows(json!({"ovLevel": "auto"})), rows(json!({"n4Level": true}))), (1, 2, 2));
+        let views = |s: Value| available_views(&data, &Config::from(&s)).contains(&View::Level);
+        assert!(!views(json!({})) && views(json!({"pageLevel": true})));
+    }
+
+    #[test]
+    fn finish_times_for_timers_that_end_within_a_day() {
+        let now = 1_798_561_000_000;
+        let mut track = CountdownTrack::default();
+        let cfg = Config::from(&json!({"timeStyle": "clock"}));
+        let end = track.eta(3600.0, now, &cfg);
+        assert_eq!(Some(&end), clock(now / 1000 + 3600).as_ref());
+        assert!(end.len() == 5 && end.as_bytes()[2] == b':', "{end}");
+        assert_eq!(track.eta(3600.0, now, &Config::from(&json!({}))), "1h 00m");
+        assert_eq!(track.eta(90_000.0, now, &cfg), "1d 01h");
+        assert_eq!(track.eta(0.0, now, &cfg), "0:00");
+        // A closed game past its limit stands still, so nothing has an end time.
+        track.until = Some(now as f64 - 1.0);
+        assert_eq!(track.eta(3600.0, now, &cfg), "1h 00m");
+    }
+
+    #[test]
+    fn holding_asks_to_start_the_game_but_tapping_and_the_knob_do_not() {
+        let (deck, _rx) = Deck::unconnected();
+        let data = reading(1_000, 300.0, &[]);
+        let mut keys = HashMap::new();
+        let mut wants = |settings: Value, name: &str, payload: Value| {
+            appear(&mut keys, &deck, &data, settings);
+            event(&mut keys, &deck, &data, name, payload);
+            keys[K].start
+        };
+        assert!(wants(json!({}), "touchTap", json!({"hold": true})));
+        assert!(!wants(json!({"holdStarts": false}), "touchTap", json!({"hold": true})));
+        assert!(!wants(json!({}), "touchTap", json!({"hold": false})));
+        assert!(!wants(json!({}), "dialDown", json!({})));
+    }
+
+    #[test]
     fn potions_are_left_out_unless_wanted() {
         let mut data = reading(1_000_000, 5_000.0, &[]);
         data["activeDrains"] = json!([{"Name": "Cooking Potion", "Seconds": 300.0, "Potion": true}, {"Name": "Dough", "Seconds": 5_000.0}]);
@@ -3044,7 +3175,10 @@ mod tests {
         data["money"] = json!({"NetPerHour": 31_000.0});
         let mut track = CountdownTrack::default();
         track.ingest(&data, 1_000_100);
-        let show = |data: &Value, track: &CountdownTrack, settings: Value| {
+        let show = |data: &Value, track: &CountdownTrack, mut settings: Value| {
+            if settings["ovLevel"].is_null() {
+                settings["ovLevel"] = json!("auto");
+            }
             let cfg = Config::from(&settings);
             match build_scene(data, track, 1_000_100, View::Next4, &HashSet::new(), &cfg, true, None, false, None) {
                 Scene::Overview { rows, max_rows, .. } => (max_rows, rows.into_iter().map(|r| r.label).collect::<Vec<_>>().join(",")),
@@ -3063,8 +3197,10 @@ mod tests {
         cooking["activeDrains"] = json!([{"Name": "Milk", "Seconds": 900.0}, {"Name": "Flour", "Seconds": 1200.0}]);
         let mut cook = CountdownTrack::default();
         cook.ingest(&cooking, 1_000_100);
-        assert_eq!(show(&cooking, &cook, json!({})), is(3, "Milk,Lvl 73,Apple Tree"));
-        assert_eq!(show(&cooking, &cook, json!({"multiActiveDrains": true})), is(4, "Milk,Flour,Lvl 73,Apple Tree"));
+        assert_eq!(show(&cooking, &cook, json!({})), is(2, "Milk,Apple Tree"));
+        assert_eq!(show(&cooking, &cook, json!({"hideFarLevels": false})), is(3, "Milk,Lvl 73,Apple Tree"));
+        assert_eq!(show(&cooking, &cook, json!({"ovLevel": "pin"})), is(3, "Lvl 73,Milk,Apple Tree"));
+        assert_eq!(show(&cooking, &cook, json!({"multiActiveDrains": true})), is(3, "Milk,Flour,Apple Tree"));
         // A warning is shown although it is further away.
         assert_eq!(show(&data, &track, json!({"wineWarnHours": 48})), is(3, "Lvl 73,Apple Tree,Wine"));
         assert_eq!(show(&data, &track, json!({"ovLevel": "off"})), is(1, "Apple Tree"));
