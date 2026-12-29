@@ -500,10 +500,10 @@ enum AlertStyle {
 impl AlertStyle {
     fn from_settings(s: &Value) -> Self {
         match s["alertStyle"].as_str() {
-            Some("solid_border") => Self::SolidBorder,
+            Some("blink_border") => Self::BlinkBorder,
             Some("takeover") => Self::Takeover,
             Some("off") => Self::Off,
-            _ => Self::BlinkBorder,
+            _ => Self::SolidBorder,
         }
     }
 
@@ -560,7 +560,7 @@ impl Config {
         };
         Self {
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
-            overview_max_sec: Some(f("overviewMaxHours", 15.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
+            overview_max_sec: Some(f("overviewMaxHours", 12.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
             potions: b("trackPotions", false),
             finish_times: s["timeStyle"] == "clock",
             hold_starts: b("holdStarts", true),

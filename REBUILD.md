@@ -33,7 +33,7 @@
 | With the game closed the timers go on, unmarked, and without warnings or sounds (0.9) | The point is to know when the game needs attention again. Asked for this way: urgent things only while the game is open |
 | The plugin keeps the last readings, not the mod | The mod's file is gone when the game closes, and the plugin also sees a crash |
 | Closed timers stop at the game's own limit (`offlineMax`) | The game makes no progress after it |
-| The overview hides timers over 15 hours, and petting and maintenance are off (0.10) | Asked for: they need no attention now. A pinned row or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
+| The overview hides timers over 12 hours (15 until 0.13), and petting and maintenance are off (0.10) | Asked for: they need no attention now. A pinned row or a warning is shown anyway, and so is the soonest timer when nothing is within the limit |
 | One timer for an activity's materials, the first to run out (0.10) | Everything stops then. The others are an option |
 | Potions are off (0.10) | The activity goes on without them. The mod marks worn items that a Herblore recipe makes, since items aren't marked as potions. Potions used up as ingredients still count |
 | Levels are off (0.10) | Asked for. When on, a level that comes after the first material runs out is hidden, unless pinned |

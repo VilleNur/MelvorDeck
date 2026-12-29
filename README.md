@@ -60,7 +60,7 @@ Drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial.
 
 What is listed, the number of rows, warnings, banners and sounds are in the key's settings in OpenDeck. In the game, the **Mods** menu has a MelvorDeck window with the mod's own settings and a test banner.
 
-It shows the soonest timers and leaves out those with more than 15 hours to go. With fewer timers the rows get bigger. An activity stops when its first material runs out, so only that one is shown. It goes on without its potion, so potions aren't shown either. Levels are off too; if you turn them on, one that your supplies don't last to stays hidden. Only crops you harvest by hand have a timer. Empty plots, animals that want petting and enclosures that need maintenance aren't mentioned unless you turn that on. All of this can be changed in the key's settings.
+It shows the soonest timers and leaves out those with more than 12 hours to go. With fewer timers the rows get bigger. An activity stops when its first material runs out, so only that one is shown. It goes on without its potion, so potions aren't shown either. Levels are off too; if you turn them on, one that your supplies don't last to stays hidden. Only crops you harvest by hand have a timer. Empty plots, animals that want petting and enclosures that need maintenance aren't mentioned unless you turn that on. All of this can be changed in the key's settings.
 
 Timers can also show when they finish (21:40) instead of the time left. Holding the key starts Melvor through Steam, and can be turned off.
 
