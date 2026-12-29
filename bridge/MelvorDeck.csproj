@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DebugType>none</DebugType>
-    <Version>0.14.0</Version>
+    <Version>0.14.1</Version>
     <GameDir Condition="'$(GameDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/Melvor Idle 2</GameDir>
     <Data>$(GameDir)/data_GamesByMalcs.Melvor2_linuxbsd_x86_64</Data>
     <LoaderDir Condition="'$(LoaderDir)' == ''">$(GameDir)/data_MelvorModLoader_linuxbsd_x86_64</LoaderDir>

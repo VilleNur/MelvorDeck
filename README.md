@@ -55,7 +55,7 @@ Drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial.
 | | Key | Dial |
 |---|---|---|
 | Clear a banner or warning | tap | tap the strip |
-| See the later timers too, for 15 seconds | tap | tap the strip |
+| See the later timers for 15 seconds | tap | tap the strip |
 | Clear them all | hold for half a second | press |
 | Start Melvor when it is closed | hold for half a second | touch and hold the strip |
 

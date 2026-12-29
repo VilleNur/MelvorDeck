@@ -519,6 +519,8 @@ struct Config {
     overview_rows: OverviewRows,
     /// Timers with longer to go than this stay off the overview.
     overview_max_sec: f64,
+    /// Not a setting: list what comes after the timers of the usual list.
+    later: bool,
     potions: bool,
     /// Show when timers end instead of how long is left.
     finish_times: bool,
@@ -563,6 +565,7 @@ impl Config {
         Self {
             overview_rows: OverviewRows::parse(s["overviewRows"].as_str()),
             overview_max_sec: Some(f("overviewMaxHours", 12.0, 720.0) * 3600.0).filter(|s| *s > 0.0).unwrap_or(f64::INFINITY),
+            later: false,
             potions: b("trackPotions", false),
             finish_times: s["timeStyle"] == "clock",
             hold_starts: b("holdStarts", true),
@@ -1612,7 +1615,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
         auto.retain(wanted);
     }
 
-    let mut result = Vec::with_capacity(max_rows);
+    let mut result = Vec::new();
     for row in pinned.into_iter().take(max_rows) {
         result.push(row);
     }
@@ -1798,7 +1801,17 @@ fn build_scene(
     }
 
     let max_rows = cfg.overview_rows.resolve(encoder);
-    let rows = overview_rows(data, track, now, cfg, max_rows);
+    let mut rows = overview_rows(data, track, now, cfg, max_rows);
+    if cfg.later {
+        let shown = std::mem::take(&mut rows);
+        let all = Config { overview_max_sec: f64::INFINITY, ..cfg.clone() };
+        rows = overview_rows(data, track, now, &all, usize::MAX);
+        rows.retain(|r| !shown.iter().any(|s| s.pin_order == r.pin_order && s.label == r.label));
+        rows.truncate(max_rows);
+        if rows.is_empty() {
+            return status("That's all", "No later timers", overlay);
+        }
+    }
     match &rows[..] {
         [] => {
             let skill = data["reading"]["Skill"].as_str().unwrap_or("");
@@ -1812,7 +1825,7 @@ fn build_scene(
         }
         [row] => {
             let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
-            single(&row.label, &row.value_wide, "Next up", row.color, glyph, overlay)
+            single(&row.label, &row.value_wide, if cfg.later { "Later" } else { "Next up" }, row.color, glyph, overlay)
         }
         _ => {
             let max_rows = rows.len().clamp(2, max_rows);
@@ -1885,7 +1898,7 @@ struct Key {
     /// The alert that is shown. A tap clears it.
     warning: Option<&'static str>,
     preview_until: Option<Instant>,
-    /// Until then the list has the later timers too.
+    /// Until then the list has the later timers instead.
     peek_until: Option<Instant>,
 }
 
@@ -1988,8 +2001,7 @@ impl Key {
         // One that was cleared stays away until it has been over for a while, or gets worse.
         let warning = preview.as_ref().or_else(|| alerts.iter().find(|a| !self.mem.alerts.get(a.kind).is_some_and(|s| s.snoozed)));
         self.warning = warning.map(|a| a.kind);
-        let peek =
-            self.peeking().then(|| Config { overview_max_sec: f64::INFINITY, overview_rows: OverviewRows::Four, ..self.cfg.clone() });
+        let peek = self.peeking().then(|| Config { later: true, ..self.cfg.clone() });
         let cfg = peek.as_ref().unwrap_or(&self.cfg);
         let scene = build_scene(data, track, now, &self.mem.dismissed, cfg, self.is_encoder(), warning);
         // Only a first drawing with readings settles what "was there already".
@@ -2345,7 +2357,14 @@ mod tests {
         };
         assert_eq!(shown(&mut k, &mut track), "Wheat");
         k.tap(&data);
-        assert_eq!(shown(&mut k, &mut track), "Wheat,Wine,Dough");
+        assert_eq!(shown(&mut k, &mut track), "Wine,Dough");
+        k.cfg.overview_rows = OverviewRows::Two;
+        k.cfg.overview_max_sec = 150_000.0;
+        assert_eq!(shown(&mut k, &mut track), "Dough");
+        k.cfg.overview_max_sec = f64::INFINITY;
+        k.cfg.overview_rows = OverviewRows::Auto;
+        assert_eq!(shown(&mut k, &mut track), "MELVOR II", "nothing is left for later");
+        k.cfg = Config::from(&json!({}));
         k.tap(&data);
         assert_eq!(shown(&mut k, &mut track), "Wheat");
         k.tap(&data);
