@@ -4,7 +4,7 @@
 
 ![A key with one timer and the next one's time below, the later timers after a tap, a pet banner, and a dial with a warning](docs/keys.png)
 
-*Drawn by the test program with made-up numbers.*
+*Drawn by the test program with made-up numbers. Timers over 12 hours, as in this picture, are normally hidden; the limit is a setting.*
 
 > 🤖 **Made with AI.** The code, tests, texts and icon were written by AI assistants (ChatGPT, Gemini and Claude). Ville decided what to make and tried it out. Look through the code before you run it.
 
