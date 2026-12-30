@@ -25,7 +25,7 @@
 | Decision | Why |
 |---|---|
 | Own project, not part of `opendeck-plugins` | It has a C# half that needs the game and somebody else's loader. `opendeck-plugins` is public and builds on its own |
-| Uses `../opendeck-plugins/sdk` | One copy to keep |
+| The core (`deck-sdk`) comes from the public `Ville-opendeck-plugins`, in one exact version (since 2026-12-30) | One copy to keep, and nobody has to clone that repository too. For a newer one, change `rev` in `Cargo.toml` and run `cargo update deck-sdk`. To try one that isn't published, add `--config 'patch."https://github.com/VilleNur/Ville-opendeck-plugins".deck-sdk.path="../opendeck-plugins/sdk"'` to the cargo command, and don't commit the `Cargo.lock` from it |
 | The mod loader is never changed or included | Another developer's project, whose licence doesn't allow passing it on |
 | .NET SDK from the system, `dotnet-sdk-10.0` | The game and loader use .NET 10; plain `dotnet-sdk` is 11 |
 | No fingerprints of the game's files, no separate copy of the game, no lockout after a crash (0.8) | They guarded saves the mod never writes to. Every game update turned the mod off with no working way to turn it on again, and Steam's Stop button could too. The loader is made for the game's folder and changes none of its files |

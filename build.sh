@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Build and test the mod and the plugin into build/. Installs nothing.
-# Needs: Rust, a .NET 10 SDK (Arch: dotnet-sdk-10.0), the game, the mod loader's Linux build,
-# and opendeck-plugins next to this folder.
+# Needs: Rust, a .NET 10 SDK (Arch: dotnet-sdk-10.0), the game and the mod loader's Linux build.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 fail() { echo "build.sh: $*" >&2; exit 1; }
@@ -18,7 +17,6 @@ data="$game/data_GamesByMalcs.Melvor2_linuxbsd_x86_64"
 loader=${LOADER_DIR:-"$game/data_MelvorModLoader_linuxbsd_x86_64"}
 [[ -f "$data/GamesByMalcs.Melvor2.dll" ]] || fail "the Linux version of the game isn't in '$game' (set GAME_DIR)"
 [[ -f "$loader/MelvorModLoader.dll" ]] || fail "no mod loader in '$loader' (set LOADER_DIR)"
-[[ -d ../opendeck-plugins/sdk ]] || fail "opendeck-plugins isn't next to this folder"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

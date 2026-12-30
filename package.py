@@ -61,7 +61,7 @@ def licences():
     packages = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked"))["packages"]
     out = ["The plugin contains these Rust libraries, each under its own licence.\n"]
     for p in sorted(packages, key=lambda p: p["name"]):
-        if (p["name"], "v" + p["version"]) not in used or p["source"] is None:
+        if (p["name"], "v" + p["version"]) not in used or p["source"] is None or p["name"] == "deck-sdk":
             continue  # not in the plugin, or our own
         files = sorted(f for f in Path(p["manifest_path"]).parent.iterdir()
                        if f.is_file() and re.match(r"(licen[cs]e|copying|copyright|notice|unlicense)", f.name, re.I))

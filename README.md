@@ -50,12 +50,11 @@ This also sets up the save backups. It needs Rust, Python 3.11 or newer and `bsd
 
 ```bash
 git clone https://github.com/VilleNur/MelvorDeck.git
-git clone https://github.com/VilleNur/Ville-opendeck-plugins.git opendeck-plugins
 cd MelvorDeck
 ./install.sh --loader ../MelvorModLoader-linux-x86_64.zip
 ```
 
-For the save backups, set the game's launch options in Steam to the line it prints. If Steam keeps the game somewhere else, set `GAME_DIR` to its folder. `--dry-run` builds and only says what it would install. To update, `git pull` in both folders and run `./install.sh`.
+For the save backups, set the game's launch options in Steam to the line it prints. If Steam keeps the game somewhere else, set `GAME_DIR` to its folder. `--dry-run` builds and only says what it would install. To update, `git pull` and run `./install.sh`.
 
 **Removing:** delete `override.cfg`, `data_MelvorModLoader_linuxbsd_x86_64` and `mods` from the game's folder (this removes the loader and all its mods), clear the launch options if you set them, and remove the plugin in OpenDeck. Backups and the last timers stay in `~/.local/state/melvordeck`.
 
