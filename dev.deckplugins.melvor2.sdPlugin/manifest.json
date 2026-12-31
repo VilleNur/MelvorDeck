@@ -1,7 +1,7 @@
 {
   "Name": "Melvor Idle 2 Monitor",
   "Description": "Shows what needs you next in Melvor Idle 2: supplies, farming, wine and ranching, with warnings and banners. The timers go on while the game is closed.",
-  "Author": "Ville",
+  "Author": "VilleNur",
   "Version": "0.19.1",
   "CodePaths": {
     "x86_64-unknown-linux-gnu": "x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
