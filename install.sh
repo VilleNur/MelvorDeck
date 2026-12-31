@@ -69,7 +69,7 @@ echo "  plugin  -> $plugins/$id"
 # New folders are put together next to the old ones, so that replacing one is only a rename.
 swap() { # new folder, place
 	rm -rf "$2.new"
-	cp -r "$1" "$2.new"
+	cp -R "$1" "$2.new"
 	rm -rf "$2"
 	mv -T "$2.new" "$2"
 }

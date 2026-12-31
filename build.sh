@@ -48,7 +48,7 @@ cat "$work/mod.log" "$work/plugin.log"
 plugin_dir=dev.deckplugins.melvor2.sdPlugin
 rm -rf "build/$plugin_dir" build/MelvorDeck
 mkdir -p build
-cp -r "$plugin_dir" build/
+cp -R "$plugin_dir" build/
 install -Dm755 target/release/opendeck-melvor2 "build/$plugin_dir/x86_64-unknown-linux-gnu/bin/opendeck-melvor2"
 install -Dm644 bridge/bin/Release/net10.0/MelvorDeck.dll build/MelvorDeck/MelvorDeck.dll
 tests/install_test.sh
