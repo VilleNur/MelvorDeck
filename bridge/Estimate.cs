@@ -69,6 +69,7 @@ internal record AstrologyReading(
     int UnlockableNodes,
     bool IsMaxed);
 
+/// <param name="Skill">With a new item: the skill that made it. Empty when it was found, or when that isn't known.</param>
 internal record NoticeReading(
     long Id,
     string Kind,
@@ -362,6 +363,17 @@ internal sealed class Missing<T> where T : notnull
         }
         return !Any;
     }
+}
+
+internal static class Making
+{
+    // By the game's own names, which the items' tags use too.
+    private static readonly HashSet<string> Skills =
+        ["Cooking", "Smithing", "Crafting", "Fletching", "Runecrafting", "Herblore", "Firemaking", "Beastcrafting"];
+
+    /// <summary>The skill that made a new item, or "". Many items can also be found, so what is being done counts too.</summary>
+    public static string By(string? doing, IEnumerable<string> productOf) =>
+        doing != null && Skills.Contains(doing) && productOf.Contains(doing) ? doing : "";
 }
 
 internal sealed class NoticeQueue

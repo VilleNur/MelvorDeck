@@ -230,8 +230,12 @@ public sealed class Mod : IMod
         switch (e.Item)
         {
             case NewItemFoundEventLogEntry newItem:
-                _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), "", nowMs);
+            {
+                string madeWith = "";
+                Part("which items you make", () => madeWith = MadeWith(newItem.Item));
+                _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), madeWith, nowMs);
                 break;
+            }
             case PetFoundEventLogEntry pet:
             {
                 string desc = pet.GetPlainDescription().Trim();
@@ -262,6 +266,10 @@ public sealed class Mod : IMod
             }
         }
     }
+
+    private string MadeWith(Item item) => Making.By(
+        _hookedGame?.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted)?.Entity.LocalId,
+        item.BankTags.Where(t => t.IsProduct).Select(t => t.BankTag.LocalId));
 
     // The game adds a repeat to the entry it has already logged (for 60 hours when an item is lost to a
     // full bank, for an hour when an animal can't be bought) and moves that entry to the top.

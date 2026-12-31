@@ -527,6 +527,26 @@ impl OverviewMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NewItems {
+    All,
+    Found,
+    Off,
+}
+
+impl NewItems {
+    fn from_settings(s: &Value) -> Self {
+        match s["newItems"].as_str() {
+            Some("auto") => Self::All,
+            Some("found") => Self::Found,
+            Some("off") => Self::Off,
+            // Until 0.17 this was a checkbox.
+            _ if s["notifyNewItems"] == false => Self::Off,
+            _ => Self::All,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum OverviewRows {
     Auto,
     Two,
@@ -613,7 +633,7 @@ struct Config {
     ranch_petting: bool,
     /// Maintenance at or below this many percent needs a repair. 0: never mind.
     ranch_maint_pct: f64,
-    notify_new_items: bool,
+    new_items: NewItems,
     notify_pets: bool,
     rare_drop_max_chance: f64,
     notify_milestones: bool,
@@ -667,7 +687,7 @@ impl Config {
                 .collect(),
             ranch_petting: b("ranchPetting", false),
             ranch_maint_pct: f("ranchMaintPct", 0.0, 100.0),
-            notify_new_items: b("notifyNewItems", true),
+            new_items: NewItems::from_settings(s),
             notify_pets: b("notifyPets", true),
             rare_drop_max_chance: f("rareDropMaxPct", 0.0, 100.0) / 100.0,
             notify_milestones: b("notifyMilestones", false),
@@ -1313,7 +1333,11 @@ fn active_notices(data: &Value, dismissed: &HashSet<NoticeId>, cfg: &Config) -> 
             // Something to do comes before news.
             "bank_full" | "stopped" | "rebuy_fail" => (cfg.notify_stops, 7),
             "pet" => (cfg.notify_pets, 6),
-            "new_item" => (cfg.notify_new_items, 5),
+            "new_item" => {
+                // The mod names the skill only when it made the item.
+                let made = item["Skill"].as_str().is_some_and(|s| !s.is_empty());
+                (cfg.new_items == NewItems::All || cfg.new_items == NewItems::Found && !made, 5)
+            }
             "rare_drop" => {
                 let ok = cfg.rare_drop_max_chance > 0.0
                     && item["Chance"].as_f64().is_none_or(|c| c.is_finite() && c <= cfg.rare_drop_max_chance + 1e-9);
@@ -2571,6 +2595,23 @@ mod tests {
         ]});
         let shown = |s: Value| active_notices(&data, &HashSet::new(), &Config::from(&s)).len();
         assert_eq!((shown(json!({})), shown(json!({"notifyMilestones": true}))), (1, 3));
+    }
+
+    #[test]
+    fn new_items_can_be_only_the_found_ones() {
+        let data = json!({"notices": [
+            {"Id": 1, "Kind": "new_item", "Title": "T", "Detail": "Bread", "Skill": "Cooking", "At": 1},
+            {"Id": 2, "Kind": "new_item", "Title": "T", "Detail": "Ring", "Skill": "", "At": 2},
+            {"Id": 3, "Kind": "new_item", "Title": "T", "Detail": "Egg", "At": 3}
+        ]});
+        let shown = |s: Value| active_notices(&data, &HashSet::new(), &Config::from(&s)).iter().map(|n| n.id.0).collect::<Vec<_>>();
+        assert_eq!(shown(json!({})), [3, 2, 1]);
+        assert_eq!(shown(json!({"newItems": "found"})), [3, 2]);
+        assert!(shown(json!({"newItems": "off"})).is_empty());
+        // The checkbox it used to be, until something is chosen from the menu.
+        assert!(shown(json!({"notifyNewItems": false})).is_empty());
+        assert_eq!(shown(json!({"notifyNewItems": true})), [3, 2, 1]);
+        assert_eq!(shown(json!({"notifyNewItems": false, "newItems": "auto"})), [3, 2, 1]);
     }
 
     #[test]

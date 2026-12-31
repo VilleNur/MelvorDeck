@@ -184,7 +184,14 @@
 
   <details class="box">
     <summary>Banners</summary>
-    <label class="check"><input data-option type="checkbox" id="notifyNewItems" checked /> New items</label>
+    <div class="row">
+      <label for="newItems">New items</label>
+      <select data-ov id="newItems" data-legacy="notifyNewItems">
+        <option value="auto">All</option>
+        <option value="found">Only ones I find</option>
+        <option value="off">Off</option>
+      </select>
+    </div>
     <label class="check"><input data-option type="checkbox" id="notifyPets" checked /> New pets</label>
     <label class="check"><input data-option type="checkbox" id="notifyMilestones" /> Slayer tasks and mastery ranks</label>
     <label class="check"><input data-option type="checkbox" id="notifyStops" checked /> Problems (bank full, activity stopped)</label>

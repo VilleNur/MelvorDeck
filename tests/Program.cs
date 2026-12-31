@@ -89,6 +89,11 @@ solved.Clear("bank_full");
 solved.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 9_101_000, 600_000, replace: true);
 Check(solved.Snapshot(9_101_000)!.Any(n => n.Kind == "bank_full"), "a bank that is full again says so at once");
 
+Check(Making.By("Crafting", ["Crafting", "Thieving"]) == "Crafting", "an item made now");
+Check(Making.By("Thieving", ["Crafting", "Thieving"]) == "", "the same item, but stolen");
+Check(Making.By("Cooking", ["Farming"]) == "", "a harvest while cooking isn't cooked");
+Check(Making.By(null, ["Crafting"]) == "" && Making.By("Crafting", []) == "", "not known counts as found");
+
 var finds = new NoticeQueue();
 finds.Push("new_item", "NEW ITEM!", "Ring", "", 1_000);
 finds.Push("new_item", "NEW ITEM!", "Ring Mould", "", 1_100);
