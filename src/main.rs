@@ -161,13 +161,6 @@ impl LastSeen {
         }
         let mut data = self.data.clone();
         data["away"] = json!(true);
-        // A crop that has had its time is ready. Others may be too, which isn't known here.
-        let farm = &data["farming"];
-        let grown = num(farm, "NextSeconds").is_some_and(|s| at as f64 + s * 1000.0 <= (now as f64).min(away_until(&data)));
-        if grown {
-            data["farming"]["ReadyCount"] = json!(farm["ReadyCount"].as_u64().unwrap_or(0) + 1);
-            data["farming"]["AtLeast"] = json!(true);
-        }
         data
     }
 
@@ -195,14 +188,67 @@ fn away_until(data: &Value) -> f64 {
     data["at"].as_f64().unwrap_or(0.0) + num(data, "offlineMax").filter(|s| *s > 0.0).unwrap_or(86400.0) * 1000.0
 }
 
-/// How many plots are ready. While the game is closed it can be more than that.
-fn ready_plots(farm: &Value) -> Option<u64> {
-    farm["ReadyCount"].as_u64().filter(|n| *n > 0)
+/// The plots of one type with the same crop. Without a name: empty plots, or ready ones from a mod before 0.16.
+#[derive(Clone, Debug)]
+struct Crop {
+    kind: String,
+    name: String,
+    ready: u64,
+    /// More may be ready than is known, because the game is closed.
+    at_least: bool,
+    /// Until the next one is ready, as the game told it.
+    secs: Option<f64>,
+    empty: u64,
 }
 
-/// Empty plots, if they are wanted.
-fn empty_plots(farm: &Value, cfg: &Config) -> Option<u64> {
-    farm["EmptyCount"].as_u64().filter(|n| *n > 0 && cfg.empty_plots)
+impl Crop {
+    fn key(&self) -> String {
+        format!("{}:{}", self.kind, self.name)
+    }
+}
+
+fn crops(data: &Value, now: u64) -> Vec<Crop> {
+    let farm = &data["farming"];
+    let read = |c: &Value, name: &str, ready: &str, secs: &str, empty: &str| Crop {
+        kind: c["Type"].as_str().unwrap_or("").into(),
+        name: c[name].as_str().unwrap_or("").into(),
+        ready: c[ready].as_u64().unwrap_or(0),
+        at_least: false,
+        secs: num(c, secs),
+        empty: c[empty].as_u64().unwrap_or(0),
+    };
+    let mut crops: Vec<Crop> = match farm["Crops"].as_array() {
+        Some(list) => list.iter().map(|c| read(c, "Crop", "Ready", "Seconds", "Empty")).collect(),
+        None => vec![read(farm, "", "ReadyCount", "", "EmptyCount"), read(farm, "NextCrop", "", "NextSeconds", "")],
+    };
+    if away(data) {
+        // A crop that has had its time is ready. Its other plots may be too, which isn't known here.
+        let at = data["at"].as_f64().unwrap_or(0.0);
+        let until = (now as f64).min(away_until(data));
+        for c in crops.iter_mut().filter(|c| c.secs.is_some_and(|s| at + s * 1000.0 <= until)) {
+            (c.ready, c.at_least, c.secs) = (c.ready + 1, true, None);
+        }
+    }
+    crops
+}
+
+/// The crops that are wanted, those with a higher priority first.
+fn wanted_crops(data: &Value, now: u64, cfg: &Config) -> Vec<Crop> {
+    let mut crops: Vec<(u8, Crop)> = crops(data, now).into_iter().filter_map(|c| Some((cfg.crop_rank(&c.kind)?, c))).collect();
+    crops.sort_by_key(|(rank, _)| *rank);
+    crops.into_iter().map(|(_, c)| c).collect()
+}
+
+/// How many wanted plots are ready, a name for them, and whether there may be more.
+fn ready_crops(crops: &[Crop]) -> Option<(u64, String, bool)> {
+    let ready: Vec<&Crop> = crops.iter().filter(|c| c.ready > 0).collect();
+    let name = match &ready[..] {
+        [] => return None,
+        [c, ..] if c.name.is_empty() => "Farm".into(),
+        [c] => c.name.clone(),
+        [c, ..] => format!("{}+", c.name),
+    };
+    Some((ready.iter().map(|c| c.ready).sum(), name, ready.iter().any(|c| c.at_least)))
 }
 
 #[derive(Clone, Debug)]
@@ -219,6 +265,8 @@ struct CountdownTrack {
     last_at: u64,
     anchors: HashMap<&'static str, Anchor>,
     active_drains: HashMap<String, Anchor>,
+    /// By `Crop::key`.
+    crops: HashMap<String, Anchor>,
     /// Which of the drains are potions. The activity goes on without those.
     potions: HashSet<String>,
     /// Those the activity can do without, such as bait.
@@ -273,6 +321,7 @@ impl CountdownTrack {
     fn clear(&mut self) {
         self.anchors.clear();
         self.active_drains.clear();
+        self.crops.clear();
         self.last_at = 0;
         self.until = None;
     }
@@ -294,7 +343,8 @@ impl CountdownTrack {
         if at == self.last_at {
             if self.until.is_some() {
                 // No more readings come, so nothing is left to approach step by step.
-                self.anchors.values_mut().chain(self.active_drains.values_mut()).for_each(|a| a.deadline_ms = a.target_ms);
+                let all = self.anchors.values_mut().chain(self.active_drains.values_mut()).chain(self.crops.values_mut());
+                all.for_each(|a| a.deadline_ms = a.target_ms);
             }
             return;
         }
@@ -342,8 +392,13 @@ impl CountdownTrack {
         let wine = &data["wine"];
         self.update_channel("wine", wine["Item"].as_str().unwrap_or(""), num(wine, "Seconds"), at, now, true);
 
-        let farm = &data["farming"];
-        self.update_channel("farming", farm["NextCrop"].as_str().unwrap_or(""), num(farm, "NextSeconds"), at, now, true);
+        let growing: Vec<(String, f64)> = crops(data, now).iter().filter_map(|c| Some((c.key(), c.secs?))).collect();
+        self.crops.retain(|key, _| growing.iter().any(|(k, _)| k == key));
+        for (key, secs) in growing {
+            if let Some(anchor) = update_anchor_entry(self.crops.get_mut(&key), &key, secs, at, now, true) {
+                self.crops.insert(key, anchor);
+            }
+        }
 
         let ranch = &data["ranching"];
         self.update_channel("food", ranch["FoodItem"].as_str().unwrap_or(""), num(ranch, "FoodSeconds"), at, now, true);
@@ -537,6 +592,8 @@ struct Config {
     alert_farming_ready: bool,
     empty_plots: bool,
     alert_ranch_attention: bool,
+    /// Types of crops with another priority than the usual, by the game's name for them.
+    crop_ranks: HashMap<String, Option<u8>>,
     ranch_petting: bool,
     /// Maintenance at or below this many percent needs a repair. 0: never mind.
     ranch_maint_pct: f64,
@@ -581,6 +638,17 @@ impl Config {
             alert_farming_ready: b("alertFarmingReady", true),
             empty_plots: b("emptyPlots", false),
             alert_ranch_attention: b("alertRanchAttention", true),
+            crop_ranks: (s.as_object().into_iter().flatten())
+                .filter_map(|(k, v)| {
+                    let rank = match v.as_str()? {
+                        "high" => Some(0),
+                        "low" => Some(2),
+                        "ignore" => None,
+                        _ => return None,
+                    };
+                    Some((k.strip_prefix("farm")?.to_string(), rank))
+                })
+                .collect(),
             ranch_petting: b("ranchPetting", false),
             ranch_maint_pct: f("ranchMaintPct", 0.0, 100.0),
             notify_new_items: b("notifyNewItems", true),
@@ -595,6 +663,11 @@ impl Config {
             food_warn_sec: f("foodWarnHours", 6.0, 168.0) * 3600.0,
             money_warn_sec: f("moneyWarnHours", 12.0, 168.0) * 3600.0,
         }
+    }
+
+    /// The place of a type of crop, the first being 0. None: it is ignored.
+    fn crop_rank(&self, kind: &str) -> Option<u8> {
+        self.crop_ranks.get(kind).copied().unwrap_or(Some(1))
     }
 
     fn alert_color(&self, sev: Severity) -> &str {
@@ -676,6 +749,8 @@ struct Notice {
 #[derive(Clone, Debug)]
 struct Alert {
     kind: &'static str,
+    /// Clearing the warning about one thing doesn't clear it for another.
+    about: String,
     severity: Severity,
     eta_sec: f64,
     header: String,
@@ -785,7 +860,11 @@ fn truncate_plain(s: &str, max: usize) -> String {
 }
 
 fn label(s: &str, max: usize) -> String {
-    xml_escape(&truncate_plain(s, max))
+    // The plus of "Wheat+" says that there are more, so it stays.
+    match s.strip_suffix('+') {
+        Some(name) => xml_escape(&truncate_plain(name, max.saturating_sub(1))) + "+",
+        None => xml_escape(&truncate_plain(s, max)),
+    }
 }
 
 /// How many letters of a row's label fit before its value, which is right-aligned in a fixed-width font.
@@ -1214,7 +1293,9 @@ fn active_notices(data: &Value, dismissed: &HashSet<NoticeId>, cfg: &Config) -> 
         }
         let kind = item["Kind"].as_str().unwrap_or("");
         let (enabled, priority) = match kind {
-            "test" => (true, 7),
+            "test" => (true, 8),
+            // Something to do comes before news.
+            "bank_full" | "stopped" | "rebuy_fail" => (cfg.notify_stops, 7),
             "pet" => (cfg.notify_pets, 6),
             "new_item" => (cfg.notify_new_items, 5),
             "rare_drop" => {
@@ -1222,7 +1303,6 @@ fn active_notices(data: &Value, dismissed: &HashSet<NoticeId>, cfg: &Config) -> 
                     && item["Chance"].as_f64().is_none_or(|c| c.is_finite() && c <= cfg.rare_drop_max_chance + 1e-9);
                 (ok, 4)
             }
-            "bank_full" | "stopped" | "rebuy_fail" => (cfg.notify_stops, 3),
             "slayer" | "mastery" => (cfg.notify_milestones, 2),
             "astro_max" => (cfg.notify_astro_max, 1),
             _ => (false, 0),
@@ -1436,7 +1516,10 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
     // 2: Farming
     if cfg.ov_farming != OverviewMode::Off && data["farming"].is_object() {
         let is_pin = cfg.ov_farming == OverviewMode::Pin;
-        if let Some(n) = empty_plots(&data["farming"], cfg) {
+        let crops = wanted_crops(data, now, cfg);
+        let ready = ready_crops(&crops);
+        let empty = crops.iter().map(|c| c.empty).sum::<u64>();
+        if let Some(n) = Some(empty).filter(|n| *n > 0 && cfg.empty_plots) {
             push(OverviewRow {
                 pinned: false,
                 pin_order: 2,
@@ -1448,36 +1531,40 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 highlight: true,
             });
         }
-        if let Some(ready) = ready_plots(&data["farming"]) {
-            // While the game is closed only the crop that was next is known, not how many are ready.
-            let (label, value) = match data["farming"]["NextCrop"].as_str() {
-                Some(crop) if away(data) && ready == 1 && data["farming"]["AtLeast"] == true && !crop.is_empty() => (crop, "Ready".into()),
-                _ if data["farming"]["AtLeast"] == true || ready > 9 => ("Farm", "Ready".into()),
-                _ => ("Farm", format!("{ready} ready")),
-            };
+        if let Some((n, name, at_least)) = &ready {
+            let value = if *at_least || *n == 1 || *n > 9 { "Ready".into() } else { format!("{n} ready") };
             push(OverviewRow {
                 pinned: is_pin,
                 pin_order: 2,
                 sort_key: 0.0,
-                label: label.into(),
+                label: name.clone(),
                 value: value.clone(),
                 value_wide: value,
                 color: "#ffa657",
                 highlight: true,
             });
-        } else if let Some(t) = track.remaining("farming", now) {
-            let crop = data["farming"]["NextCrop"].as_str().filter(|s| !s.is_empty()).unwrap_or("Crop");
+        }
+        let growing: Vec<(&Crop, f64)> = crops.iter().filter_map(|c| Some((c, track.left(track.crops.get(&c.key())?, now)))).collect();
+        // One of them is shown: of the highest priority the soonest, but not one that is too far away to show.
+        let near = growing.iter().any(|(_, t)| *t <= cfg.overview_max_sec);
+        let next = (growing.iter().enumerate())
+            .filter(|(_, (_, t))| !near || *t <= cfg.overview_max_sec)
+            .min_by(|(_, (a, s)), (_, (b, t))| cfg.crop_rank(&a.kind).cmp(&cfg.crop_rank(&b.kind)).then_with(|| s.total_cmp(t)))
+            .map(|(i, _)| i)
+            .filter(|_| ready.is_none());
+        for (i, (crop, t)) in growing.iter().enumerate().filter(|(i, _)| cfg.later || next == Some(*i)) {
             push(OverviewRow {
-                pinned: is_pin,
+                pinned: is_pin && next == Some(i),
                 pin_order: 2,
-                sort_key: t,
-                label: crop.to_string(),
-                value: track.eta_compact(t, now, cfg),
-                value_wide: track.eta(t, now, cfg),
+                sort_key: *t,
+                label: if crop.name.is_empty() { "Crop".into() } else { crop.name.clone() },
+                value: track.eta_compact(*t, now, cfg),
+                value_wide: track.eta(*t, now, cfg),
                 color: "#7ee787",
                 highlight: false,
             });
-        } else if is_pin {
+        }
+        if is_pin && ready.is_none() && next.is_none() {
             push(OverviewRow {
                 pinned: true,
                 pin_order: 2,
@@ -1664,6 +1751,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
     {
         candidates.push(Alert {
             kind: "active",
+            about: r["Skill"].as_str().unwrap_or("").into(),
             severity: Severity::Critical,
             eta_sec: t,
             header: "RUNS OUT".into(),
@@ -1680,6 +1768,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
         let item = data["wine"]["Item"].as_str().unwrap_or("Wine");
         candidates.push(Alert {
             kind: "wine",
+            about: String::new(),
             severity: Severity::Critical,
             eta_sec: t,
             header: "WINE LOW".into(),
@@ -1696,6 +1785,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
         let item = data["ranching"]["FoodItem"].as_str().unwrap_or("Food");
         candidates.push(Alert {
             kind: "food",
+            about: String::new(),
             severity: Severity::Critical,
             eta_sec: t,
             header: "FOOD LOW".into(),
@@ -1712,6 +1802,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
         let net = data["money"]["NetPerHour"].as_f64().unwrap_or(0.0);
         candidates.push(Alert {
             kind: "money",
+            about: String::new(),
             severity: Severity::Critical,
             eta_sec: t,
             header: if currency(data) == "GP" { "GP LOW".into() } else { "MONEY LOW".into() },
@@ -1721,18 +1812,18 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
         });
     }
 
-    let farm = &data["farming"];
     if cfg.alert_farming_ready
-        && let Some(ready) = ready_plots(farm)
+        && let Some((ready, name, _)) = ready_crops(&wanted_crops(data, now, cfg))
     {
         let val = format!("{ready} plot{}", if ready == 1 { "" } else { "s" });
         candidates.push(Alert {
             kind: "farm",
+            about: String::new(),
             severity: Severity::Attention,
             eta_sec: 0.0,
             header: "FARM READY".into(),
             value: val,
-            detail: "Harvest crops".into(),
+            detail: if name == "Farm" { "Harvest crops".into() } else { name },
             glyph: Glyph::Leaf,
         });
     }
@@ -1744,6 +1835,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
     {
         candidates.push(Alert {
             kind: "ranch",
+            about: String::new(),
             severity: if critical { Severity::Critical } else { Severity::Attention },
             eta_sec: if critical { 0.0 } else { 1.0 },
             header: "RANCHING".into(),
@@ -1760,6 +1852,7 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
 fn preview_alert() -> Alert {
     Alert {
         kind: "preview",
+        about: String::new(),
         severity: Severity::Critical,
         eta_sec: 42.0,
         header: "ALERT TEST".into(),
@@ -1825,9 +1918,9 @@ fn build_scene(
     let mut rows = overview_rows(data, track, now, cfg, max_rows);
     // What comes after these, however far away.
     let after = |shown: &[OverviewRow]| {
-        let all = Config { overview_max_sec: f64::INFINITY, ..cfg.clone() };
+        let all = Config { overview_max_sec: f64::INFINITY, later: true, ..cfg.clone() };
         let mut rows = overview_rows(data, track, now, &all, usize::MAX);
-        rows.retain(|r| !shown.iter().any(|s| s.pin_order == r.pin_order && s.label == r.label));
+        rows.retain(|r| !shown.iter().any(|s| s.pin_order == r.pin_order && s.label == r.label && s.sort_key == r.sort_key));
         rows
     };
     if cfg.later {
@@ -1873,6 +1966,7 @@ fn build_scene(
 
 /// An alert that has been seen on a key.
 struct AlertState {
+    about: String,
     severity: Severity,
     /// When it was first missing. It is forgotten only after ALERT_GONE, so that a timer
     /// wobbling around its limit doesn't sound and blink again each time.
@@ -1891,20 +1985,15 @@ struct Memory {
 }
 
 impl Memory {
-    /// Note the alerts that apply now. Returns whether one of them is new or has become critical.
+    /// Note the alerts that apply now. Returns whether one of them is new, about something else or has become critical.
     fn note(&mut self, alerts: &[Alert], now: Instant) -> bool {
         let mut news = false;
         for a in alerts {
             match self.alerts.get_mut(a.kind) {
-                Some(s) => {
-                    s.absent = None;
-                    if a.severity > s.severity {
-                        *s = AlertState { severity: a.severity, absent: None, snoozed: false };
-                        news = true;
-                    }
-                }
-                None => {
-                    self.alerts.insert(a.kind, AlertState { severity: a.severity, absent: None, snoozed: false });
+                Some(s) if s.about == a.about && s.severity >= a.severity => s.absent = None,
+                _ => {
+                    let new = AlertState { about: a.about.clone(), severity: a.severity, absent: None, snoozed: false };
+                    self.alerts.insert(a.kind, new);
                     news = true;
                 }
             }
@@ -2415,14 +2504,22 @@ mod tests {
     fn a_ready_crop_says_what_to_do() {
         let look = |farm: Value, away: bool| {
             let data = json!({"version": 1, "at": 1_000_000, "away": away, "reading": {"State": "idle"}, "farming": farm});
-            match build_scene(&data, &CountdownTrack::default(), 1_000_100, &HashSet::new(), &Config::from(&json!({})), false, None) {
+            let mut track = CountdownTrack::default();
+            track.ingest(&data, 1_000_000);
+            match build_scene(&data, &track, 1_000_000, &HashSet::new(), &Config::from(&json!({})), false, None) {
                 Scene::Single { header, value, detail, .. } => format!("{header}|{value}|{detail}"),
                 _ => panic!("one row expected"),
             }
         };
         // While the game is closed there is always its limit as the next timer.
-        assert_eq!(look(json!({"ReadyCount": 1, "AtLeast": true, "NextCrop": "Wheat"}), true), "Wheat|Ready|1d 00h");
-        assert_eq!(look(json!({"ReadyCount": 3, "AtLeast": true, "NextCrop": "Wheat"}), true), "Farm|Ready|1d 00h");
+        let crop = |name: &str, ready: u64, secs: Option<f64>| json!({"Type": "Allotments", "Crop": name, "Ready": ready, "Seconds": secs});
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 0, Some(0.0))]}), true), "Wheat|Ready|1d 00h");
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 1, None), crop("Corn", 2, Some(0.0))]}), true), "Wheat+|Ready|1d 00h");
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 1, None)]}), false), "Wheat|Ready|Harvest");
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 2, None)]}), false), "Wheat|2 ready|Harvest");
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 1, None), crop("Lettuce", 2, None)]}), false), "Wheat+|3 ready|Harvest");
+        assert_eq!(look(json!({"Crops": [crop("Wheat", 1, None), crop("Lettuce", 0, Some(600.0))]}), false), "Wheat|Ready|10:00");
+        // Readings from a mod before 0.16.
         assert_eq!(look(json!({"ReadyCount": 2, "NextCrop": "Wheat"}), false), "Farm|2 ready|Harvest");
     }
 
@@ -2442,7 +2539,7 @@ mod tests {
         assert_eq!(look(&data, json!({"overviewMaxHours": 1})), "Wheat|3h 39m|14h 51m|#ffcc72");
         assert_eq!(look(&data, json!({"ovActive": "off"})), "Wheat|3h 39m||#e8f0fa");
         data["farming"]["ReadyCount"] = json!(2);
-        assert_eq!(look(&data, json!({})), "Farm|2 ready|14h 51m|#ffcc72");
+        assert_eq!(look(&data, json!({})), "Farm|2 ready|3h 39m|#7ee787");
     }
 
     #[test]
@@ -2712,6 +2809,73 @@ mod tests {
         assert_eq!(rows(json!({})), ["Dough 1h23m"]);
         assert_eq!(rows(json!({"emptyPlots": true})), ["Plots 2 empty", "Dough 1h23m"]);
         assert!(current_alerts(&data, &track, 1_000_100, &Config::from(&json!({"emptyPlots": true}))).is_empty());
+    }
+
+    #[test]
+    fn crops_follow_their_priority_and_ignored_ones_are_gone() {
+        let mut data = reading(1_000_000, 90_000.0, &[]);
+        data["farming"] = json!({"Crops": [
+            {"Type": "Allotments", "Crop": "Lettuce", "Ready": 0, "Seconds": 600.0},
+            {"Type": "Herbs", "Crop": "Larx Herb", "Ready": 0, "Seconds": 7200.0},
+            {"Type": "Trees", "Crop": "Oak Tree", "Ready": 0, "Seconds": 80_000.0},
+            {"Type": "Trees", "Crop": "", "Ready": 0, "Empty": 3}]});
+        let see = |data: &Value, settings: Value, later: bool| {
+            let mut track = CountdownTrack::default();
+            track.ingest(data, 1_000_100);
+            let cfg = Config { later, ..Config::from(&settings) };
+            let rows = overview_rows(data, &track, 1_000_100, &cfg, 9).into_iter().filter(|r| r.pin_order == 2);
+            let alerts = current_alerts(data, &track, 1_000_100, &cfg).into_iter().filter(|a| a.kind == "farm");
+            (rows.map(|r| r.label).collect::<Vec<_>>().join(","), alerts.map(|a| format!("{} {}", a.detail, a.value)).collect::<String>())
+        };
+        let rows = |settings: Value| see(&data, settings, false).0;
+        assert_eq!(rows(json!({})), "Lettuce");
+        assert_eq!(rows(json!({"farmHerbs": "high"})), "Larx Herb");
+        assert_eq!(rows(json!({"farmAllotments": "low"})), "Larx Herb");
+        assert_eq!(rows(json!({"farmTrees": "high"})), "Lettuce", "too far away to show");
+        assert_eq!(rows(json!({"farmTrees": "high", "overviewMaxHours": 0})), "Oak Tree");
+        assert_eq!(rows(json!({"farmAllotments": "ignore", "farmHerbs": "ignore", "farmTrees": "ignore", "emptyPlots": true})), "");
+        assert_eq!(rows(json!({"emptyPlots": true})), "Plots,Lettuce");
+        // A tap shows all of them.
+        assert_eq!(see(&data, json!({"overviewMaxHours": 0}), true).0, "Lettuce,Larx Herb,Oak Tree");
+
+        for i in 0..2 {
+            data["farming"]["Crops"][i]["Ready"] = json!(1);
+        }
+        assert_eq!(see(&data, json!({}), false), ("Lettuce+".into(), "Lettuce+ 2 plots".into()));
+        assert_eq!(see(&data, json!({"farmHerbs": "high"}), false), ("Larx Herb+".into(), "Larx Herb+ 2 plots".into()));
+        assert_eq!(see(&data, json!({"farmHerbs": "ignore"}), false), ("Lettuce".into(), "Lettuce 1 plot".into()));
+        let (rows, alerts) = see(&data, json!({"farmHerbs": "ignore", "farmAllotments": "ignore", "overviewMaxHours": 0}), false);
+        assert_eq!((rows.as_str(), alerts.as_str()), ("Oak Tree", ""));
+        assert_eq!(label("Barrentoe Herb+", 10), "Barrento…+");
+    }
+
+    #[test]
+    fn a_warning_cleared_in_one_skill_still_comes_in_another() {
+        let mut k = Key::new(json!("k"), "Keypad".into(), json!({"alertSound": "chime"}));
+        let mut see = |skill: &str, at: u64| {
+            let mut data = reading(at, 300.0, &[]);
+            data["reading"]["Skill"] = json!(skill);
+            let mut track = CountdownTrack::default();
+            let sound = round(&mut k, &mut track, &data, at).1;
+            let warns = k.warning.is_some();
+            k.tap(&data);
+            (sound, warns)
+        };
+        see("Cooking", 10_000);
+        assert_eq!(see("Cooking", 11_000), (false, false));
+        assert_eq!(see("Smithing", 12_000), (true, true));
+        assert_eq!(see("Smithing", 13_000), (false, false));
+    }
+
+    #[test]
+    fn a_problem_is_shown_before_news_and_goes_by_itself() {
+        let mut track = CountdownTrack::default();
+        let mut k = Key::new(json!("k"), "Keypad".into(), json!({}));
+        let both = reading(10_000, 90_000.0, &[(1, "stopped", 9_000), (2, "new_item", 9_500)]);
+        let shown = |scene: Scene| if let Scene::Banner { notice, .. } = scene { notice.kind } else { String::new() };
+        assert_eq!(shown(round(&mut k, &mut track, &both, 10_000).0), "stopped");
+        let going = reading(11_000, 90_000.0, &[(2, "new_item", 9_500)]);
+        assert_eq!(shown(round(&mut k, &mut track, &going, 11_000).0), "new_item");
     }
 
     #[test]

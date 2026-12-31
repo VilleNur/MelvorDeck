@@ -11,7 +11,7 @@
 ## What it shows
 
 - **Timers:** supplies of the current activity, crops you harvest by hand, wine, ranch food and ranch money. Optional: next level, potions, unplanted plots, petting and enclosure repairs.
-- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Sounds are optional. These come only while the game is open.
+- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Banners about problems go away by themselves when the problem is solved in the game. Sounds are optional. These come only while the game is open.
 - **Limit:** when the game stops making progress because it has been closed too long.
 
 Times are estimates from your recent use, so luck or a change of activity moves them.
@@ -65,6 +65,8 @@ For the save backups, set the game's launch options in Steam to the line it prin
 | Later timers for 15 seconds, or clear a banner or warning | tap | tap the strip |
 | Clear all banners and warnings | hold | press, or hold the strip |
 | Start Melvor when it is closed | hold | hold the strip |
+
+"Wheat+" means that wheat and at least one other crop are ready. Under **Farming priority** in the key's settings you choose which types of crops come first and which are ignored.
 
 Timers over 12 hours away are left out of the normal list. That limit, the rows, warnings, banners and sounds are in the key's settings in OpenDeck. The mod has a few settings of its own in the game's **Mods** menu.
 

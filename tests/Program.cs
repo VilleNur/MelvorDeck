@@ -72,17 +72,45 @@ for (int i = 0; i < 20; i++) full.Push("bank_full", "BANK FULL!", "Items lost", 
 var kept = full.Snapshot(2_000)!;
 Check(kept.Count == 2 && kept[0].Kind == "pet" && kept[1].Id == 21, "repeated bank full doesn't push out a pet");
 
+// Banners of problems go when the problem does.
+var solved = new NoticeQueue();
+solved.Push("stopped", "STOPPED!", "No dough", "Cooking", 1_000, replace: true);
+solved.Push("pet", "PET FOUND!", "Finn", "", 1_500);
+solved.Clear("stopped");
+Check(solved.Snapshot(2_000) is [{ Kind: "pet" }], "a new activity takes the stopped banner away and leaves the rest");
+solved.Push("stopped", "STOPPED!", "No dough", "Cooking", 3_000, replace: true);
+Check(solved.Snapshot(4_000) is [_, { Kind: "stopped", At: 3_000 }], "stopping again right after that is shown");
+solved.Push("stopped", "STOPPED!", "No milk", "Cooking", 5_000, replace: true);
+Check(solved.Snapshot(9_000_000) is [{ Kind: "stopped", Detail: "No milk" }], "only the last stop, for as long as nothing is done");
+for (int i = 0; i < 9; i++) solved.Push("new_item", "NEW ITEM!", $"Item {i}", "", 9_000_000);
+Check(solved.Snapshot(9_000_000) is { Count: 6 } news && news[0].Kind == "stopped" && news[5].Detail == "Item 8", "news doesn't push out a problem");
+solved.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 9_100_000, 600_000, replace: true);
+solved.Clear("bank_full");
+solved.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 9_101_000, 600_000, replace: true);
+Check(solved.Snapshot(9_101_000)!.Any(n => n.Kind == "bank_full"), "a bank that is full again says so at once");
+
+var herd = new Missing<string>();
+herd.Add("Cow", 5);
+herd.Add("Hen", 2);
+Check(!herd.Solved(a => a == "Cow" ? 4 : 3) && !herd.Solved(_ => 4), "one animal bought, the other still missing");
+Check(herd.Solved(_ => 5) && !herd.Any, "bought: more than at the lowest");
+herd.Add("Cow", 5);
+Check(herd.Solved(_ => null), "an animal that isn't bought automatically any more isn't missing");
+
 var twice = new Estimate(60);
 twice.Spend("Dough", 100, -10);
 twice.Spend("Dough", 50, -10);
 Check(twice.Drains(4) is { Count: 1 } one && one[0].Seconds == 300, "same name twice keeps the soonest");
 
-static PlotReading Plot(string? crop, double? sec = null, bool ready = false, bool self = false, bool tree = false) => new(crop, ready, sec, self, tree);
+static PlotReading Plot(string? crop, double? sec = null, bool ready = false, bool self = false, bool tree = false, string type = "Allotments") => new(crop, ready, sec, self, tree, type);
 var farm = Calculators.Farming([Plot("Oak", 10, tree: true), Plot("Carrot", 20, self: true), Plot("Apple", 90), Plot("Potato", 60), Plot(null)])!;
 Check(farm is { ReadyCount: 0, NextSeconds: 60, NextCrop: "Potato", EmptyCount: 1, Attention: false }, "the next crop is one to harvest by hand");
 Check(Calculators.Farming([Plot("Carrot", 20, self: true), Plot("Oak", 10, tree: true)]) is { NextSeconds: null, ReadyCount: 0, EmptyCount: 0 }, "nothing to wait for when the game harvests");
 Check(Calculators.Farming([Plot("Carrot", ready: true, self: true)]) is { ReadyCount: 1, Attention: true }, "a crop left standing is ready, also with auto-harvest");
 Check(Calculators.Farming([]) == null, "no plots, no farming");
+var fields = Calculators.Farming([Plot("Wheat", 90, type: "MillFarm"), Plot("Lettuce", ready: true), Plot("Wheat", 60, type: "MillFarm"), Plot(null, type: "Herbs"),
+    Plot("Lettuce", 30), Plot("Lettuce", ready: true), Plot("Carrot", 20, self: true), Plot("Sunflower", 10, tree: true, type: "Flowers"), Plot(null, type: "Herbs")])!;
+Check(fields.Crops!.SequenceEqual([new("MillFarm", "Wheat", 0, 60), new("Allotments", "Lettuce", 2, 30), new("Herbs", "", 0, null, 2)]), "each crop once, with its type, and the empty plots");
 
 var pay = new IncomeMemory<string>();
 Dictionary<string, double> none1 = [], thieving = new() { ["GP"] = 42_000 }, mining = new() { ["GP"] = 5_000 };

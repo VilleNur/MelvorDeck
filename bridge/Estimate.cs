@@ -23,10 +23,15 @@ internal record FarmingReading(
     int ReadyCount,
     double? NextSeconds = null,
     string NextCrop = "",
-    int EmptyCount = 0);
+    int EmptyCount = 0,
+    IReadOnlyList<CropReading>? Crops = null);
+
+/// <summary>All plots of one type with the same crop: how many are ready, and when the next one is.
+/// Without a crop name, the empty plots of the type.</summary>
+internal record CropReading(string Type, string Crop, int Ready = 0, double? Seconds = null, int Empty = 0);
 
 /// <summary>A farm plot that has been bought. Crop is null when nothing is planted.</summary>
-internal record PlotReading(string? Crop, bool Ready, double? Seconds, bool HarvestsItself, bool NoHarvest);
+internal record PlotReading(string? Crop, bool Ready, double? Seconds, bool HarvestsItself, bool NoHarvest, string Type = "");
 
 internal record RanchingReading(
     bool Attention,
@@ -174,14 +179,30 @@ internal static class Calculators
     {
         int count = 0, ready = 0, empty = 0;
         PlotReading? next = null;
+        var crops = new List<CropReading>();
         foreach (var p in plots)
         {
             count++;
+            bool wait = p is { Crop: not null, HarvestsItself: false, NoHarvest: false, Seconds: >= 0 };
             if (p.Ready) ready++;
             else if (p.Crop == null) empty++;
-            else if (p is { HarvestsItself: false, NoHarvest: false, Seconds: >= 0 } && !(next?.Seconds <= p.Seconds)) next = p;
+            else if (!wait) continue;
+            else if (!(next?.Seconds <= p.Seconds)) next = p;
+
+            string name = p.Crop ?? "";
+            int i = crops.FindIndex(c => c.Type == p.Type && c.Crop == name);
+            if (i < 0)
+            {
+                i = crops.Count;
+                crops.Add(new(p.Type, name));
+            }
+            var crop = crops[i];
+            crops[i] = p.Ready ? crop with { Ready = crop.Ready + 1 }
+                : p.Crop == null ? crop with { Empty = crop.Empty + 1 }
+                : crop.Seconds <= p.Seconds ? crop
+                : crop with { Seconds = p.Seconds };
         }
-        return count == 0 ? null : new FarmingReading(ready > 0, ready, next?.Seconds, next?.Crop ?? "", empty);
+        return count == 0 ? null : new FarmingReading(ready > 0, ready, next?.Seconds, next?.Crop ?? "", empty, crops);
     }
 
     public static WineReading? Wine(IEnumerable<(string Name, int Stock, double PerDay)> items)
@@ -318,9 +339,36 @@ internal static class Calculators
     }
 }
 
+/// <summary>Animals that couldn't be bought again. The game tries only once, so each stays missing until there are
+/// more of its kind than there were, or it isn't wanted any more.</summary>
+internal sealed class Missing<T> where T : notnull
+{
+    private readonly Dictionary<T, int> _counts = [];
+
+    public bool Any => _counts.Count > 0;
+
+    public void Add(T animal, int count) => _counts[animal] = count;
+
+    public void Clear() => _counts.Clear();
+
+    /// <param name="count">How many there are now, or null when the animal isn't wanted.</param>
+    /// <returns>Whether nothing is missing.</returns>
+    public bool Solved(Func<T, int?> count)
+    {
+        foreach (var (animal, before) in _counts.ToArray())
+        {
+            if (count(animal) is { } now && now <= before) _counts[animal] = now;
+            else _counts.Remove(animal);
+        }
+        return !Any;
+    }
+}
+
 internal sealed class NoticeQueue
 {
     private const int MaxNotices = 6;
+    private const string Stopped = "stopped";
+    private static readonly string[] Problems = [Stopped, "bank_full", "rebuy_fail"];
     private readonly object _gate = new();
     private readonly List<NoticeReading> _items = new();
     private readonly Dictionary<string, long> _recentNewItems = new(StringComparer.OrdinalIgnoreCase);
@@ -334,6 +382,16 @@ internal sealed class NoticeQueue
             _items.Clear();
             _recentNewItems.Clear();
             _kindCooldown.Clear();
+        }
+    }
+
+    /// <summary>The matter is over. If it comes back, it is news at once.</summary>
+    public void Clear(string kind)
+    {
+        lock (_gate)
+        {
+            _items.RemoveAll(n => n.Kind == kind);
+            _kindCooldown.Remove(kind);
         }
     }
 
@@ -352,8 +410,8 @@ internal sealed class NoticeQueue
             // A lasting problem keeps one place, so that it can't push a pet out of the list.
             if (replace) _items.RemoveAll(n => n.Kind == kind);
             _items.Add(new NoticeReading(++_nextId, kind, title, detail, skill, nowMs, chance));
-            if (_items.Count > MaxNotices)
-                _items.RemoveAt(0);
+            if (_items.Count > MaxNotices) // the oldest goes, but rather news than a problem
+                _items.RemoveAt(Math.Max(0, _items.FindIndex(n => !Problems.Contains(n.Kind))));
         }
     }
 
@@ -361,7 +419,8 @@ internal sealed class NoticeQueue
     {
         lock (_gate)
         {
-            _items.RemoveAll(n => nowMs - n.At > maxAgeMs);
+            // That nothing is being done stays true, however long ago it began.
+            _items.RemoveAll(n => n.Kind != Stopped && nowMs - n.At > maxAgeMs);
             return _items.Count > 0 ? _items.ToArray() : null;
         }
     }

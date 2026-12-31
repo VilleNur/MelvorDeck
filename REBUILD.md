@@ -41,6 +41,12 @@
 | Holding the key starts the game, the dial's knob doesn't (0.10) | The knob is pressed by accident too easily. It goes through Steam, so the save backup still runs. Not again within 30 seconds, while the game loads |
 | Finish times only for timers under 24 hours (0.10) | A time of day alone doesn't tell which day |
 | Farming follows only crops to harvest by hand (0.11) | Auto-harvest does the rest, and trees that give bonuses are never harvested. Before, a closed game could say "1+ ready" when nothing was |
+| Crops that are ready share one row, "Wheat+" for more than one kind (0.16) | Asked for. Separate rows would push the other timers off the key. A tap lists the growing ones |
+| Priority goes by the game's type of crop: High, Normal, Low or Ignore (0.16) | Asked for. A higher one is shown before a sooner one, but not when it is beyond the hour limit. Ignored types give no warnings and no empty plots. The names in the settings are `farm` + the game's `LocalId` of the type |
+| Banners about problems go when the problem does (0.16) | Asked for. Stopped: something is being done. Bank full: a free slot, which is what the game itself checks. Rebuy fail: more of that animal than at the lowest, or auto-buy is off; having the money isn't enough, as the game tries only once. Constellation: another one or none is studied |
+| "Stopped" has no time limit, other banners an hour (0.16) | Nothing else on the key says that nothing is being done |
+| Problems are shown before news (0.16) | A new item hid that the activity had stopped |
+| A cleared supply warning counts for its skill only (0.16) | It kept the next skill's warning away for a minute |
 | Money keeps the last income for up to 3 minutes after a change of activity (0.11) | The tracker starts from nothing then, and no income looked like running out of GP |
 | Each kind of reading fails on its own (0.11) | A game update that breaks one shouldn't blank the key. The loader's log names it |
 | Banner events only pass on to another method, through `Faults.Event` (0.15.1) | The game raises them in the middle of its own work. After a game update, a method that uses something that is gone fails before its first line, so its own `try` is too late. Errors are logged once |
@@ -61,6 +67,7 @@
 - Snapshots written just after the plugin read the clock counted as from the future: the key flashed "Offline".
 - Dismissed banners came back after a page switch, and alarms sounded again with each small change in the estimate.
 - Sounds left zombie processes, and a waiting banner made the plugin wake 100 times a second.
+- Swapped ammo went on as "Out", because the game's tracker still counts its use. `IsPutAway` leaves it out when the weapon has other ammo or needs none (0.16; made from the game's code, not yet seen in play).
 - An emptied number in the settings was saved as 0, which turned that warning off.
 - The old launch script passed its strict file permissions (umask) on to the game.
 

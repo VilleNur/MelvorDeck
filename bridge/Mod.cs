@@ -1,7 +1,10 @@
 // Uses the Melvor Mod Loader API by falorfrozen.
 // Strictly read-only: observes game state and events, never modifies saves, inventory, or actions.
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Components.Trackers;
 using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Data.Currencies;
@@ -30,6 +33,7 @@ public sealed class Mod : IMod
     private Game? _hookedGame;
     private (Game? Of, HashSet<Item> Items) _potions = (null, []);
     private readonly IncomeMemory<Currency> _income = new();
+    private readonly Missing<RanchingAnimal> _missing = new();
     private readonly Faults _faults;
     private Action<string> _log = _ => { };
     private ThievingActionComponent? _hookedThieving;
@@ -159,6 +163,7 @@ public sealed class Mod : IMod
         _potions = (null, []);
         _income.Clear();
         _notices.Clear();
+        _missing.Clear();
         _lastAstroConstellation = null;
         _lastAstroMaxed = false;
     }
@@ -196,11 +201,11 @@ public sealed class Mod : IMod
             {
                 string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
                 string reason = stopped.GetPlainDescription().Trim();
-                _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, cooldownMs: 10_000);
+                _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, replace: true);
                 break;
             }
-            case RanchingFailedToAutoBuyAnimal:
-                PushRebuyFail(nowMs, cooldownMs: 30_000);
+            case RanchingFailedToAutoBuyAnimal failed:
+                PushRebuyFail(failed, nowMs, cooldownMs: 30_000);
                 break;
             case MasteryGuildRankUpEventLogEntry rankUp:
             {
@@ -222,14 +227,43 @@ public sealed class Mod : IMod
         if (!IsLiveGameplay()) return;
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (e.Item is BankFullItemEventLogEntry) PushBankFull(nowMs, RepeatCooldownMs);
-        else if (e.Item is RanchingFailedToAutoBuyAnimal) PushRebuyFail(nowMs, RepeatCooldownMs);
+        else if (e.Item is RanchingFailedToAutoBuyAnimal failed) PushRebuyFail(failed, nowMs, RepeatCooldownMs);
     }
 
     private void PushBankFull(long nowMs, long cooldownMs) =>
         _notices.Push("bank_full", "BANK FULL!", "Items lost", "Bank", nowMs, cooldownMs, replace: true);
 
-    private void PushRebuyFail(long nowMs, long cooldownMs) =>
+    private void PushRebuyFail(RanchingFailedToAutoBuyAnimal failed, long nowMs, long cooldownMs)
+    {
         _notices.Push("rebuy_fail", "REBUY FAIL!", "Can't afford", "Ranching", nowMs, cooldownMs, replace: true);
+        // The game combines the entries of the same animal.
+        if (failed.CombineKey is RanchingAnimal animal && _hookedGame is { } game && Passive<RanchingPassiveComponent>(game) is { } ranching)
+            _missing.Add(animal, ranching.GetActiveAnimalCount(animal));
+    }
+
+    /// <summary>Take away the banners of problems that are over.</summary>
+    private void ClearSolved(Game game)
+    {
+        Part("whether something is being done", () =>
+        {
+            if (game.ActionManager.ActiveActions.Any(a => a.IsStarted)) _notices.Clear("stopped");
+        });
+        // An item is lost when it needs a new slot and there is none.
+        Part("bank space", () =>
+        {
+            if (Passive<FarmingPassiveComponent>(game)?.Inventory is { } bank && bank.StackCount < bank.MaxStacks) _notices.Clear("bank_full");
+        });
+        Part("bought animals", () =>
+        {
+            if (_missing.Any && Passive<RanchingPassiveComponent>(game) is { } ranching && _missing.Solved(animal =>
+                    ranching.ActiveLand.Values.Any(land => land.ActiveEnclosure?.AutoBuyAnimals.Contains(animal) == true)
+                        ? ranching.GetActiveAnimalCount(animal)
+                        : null))
+                _notices.Clear("rebuy_fail");
+        });
+    }
+
+    private static T? Passive<T>(Game game) where T : class => game.PassiveActionManager.PassiveActions.OfType<T>().FirstOrDefault();
 
     private static string ExtractPetName(string plainDesc)
     {
@@ -331,6 +365,8 @@ public sealed class Mod : IMod
         double? offlineMax = null;
         Part("the offline limit", () => offlineMax = OfflineMax(game));
 
+        ClearSolved(game);
+        if (astrology?.Constellation != _lastAstroConstellation) _notices.Clear("astro_max");
         if (astrology != null)
         {
             if (_lastAstroConstellation == astrology.Constellation && !_lastAstroMaxed && astrology.IsMaxed && !game.Flags.IsOffline && !GameAccess.IsComputingOffline)
@@ -408,7 +444,10 @@ public sealed class Mod : IMod
             foreach (var (item, samples) in b.Period.Equipables)
             {
                 double net = Sum(samples, b.Start, b.End);
-                if (net < 0) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net, _potions.Items.Contains(item));
+                if (net >= 0) continue;
+                bool putAway = false;
+                Part("swapped equipment", () => putAway = tracker.GetEquipableQuantity(item) <= 0 && IsPutAway(action.Entity, item));
+                if (!putAway) bankEst.Spend(item.DisplayName.GetPluralText(1), tracker.GetEquipableQuantity(item), net, _potions.Items.Contains(item));
             }
         }
 
@@ -446,6 +485,18 @@ public sealed class Mod : IMod
 
     /// <summary>Fishing goes on without bait.</summary>
     private static bool IsBait(Item item) => item.Capabilities.Contains<FishingBaitCapability>();
+
+    /// <summary>Whether nothing waits for equipment that was used but isn't worn now: the weapon has other ammo or needs
+    /// none, or something else is in the slot. When it has really run out, its place is empty.</summary>
+    private static bool IsPutAway(GameEntity activity, Item item)
+    {
+        if (activity is CombatEntity { Equipment: { } worn } && item.Capabilities.TryGet<EquipmentCapability>(out var kind))
+            return kind.AmmoType is { } ammo
+                ? worn.CurrentWeapon?.Weapon?.RequiredAmmoType != ammo || worn.IsAmmoEquipped(ammo)
+                : worn.GetSlotsForType(kind.Type).All(slot => !slot.IsEmpty);
+        return activity is IToolbeltEntity { Toolbelt: { } belt } && item.Capabilities.Contains<ToolbeltCapability>()
+            && belt.GetAvailableSlotsForItem(item).All(slot => slot.Equipped != null);
+    }
 
     private readonly record struct SampleWindow(IReadOnlyTrackerPeriod Period, int Start, int End, double DurationSec);
 
@@ -509,7 +560,7 @@ public sealed class Mod : IMod
 
     private static WineReading? CaptureWine(Game game)
     {
-        var farming = game.PassiveActionManager.PassiveActions.OfType<FarmingPassiveComponent>().FirstOrDefault();
+        var farming = Passive<FarmingPassiveComponent>(game);
         return farming == null ? null : Calculators.Wine(farming.GetWineUsageEstimate().Select(kv => (
             kv.Key.DisplayName.GetPluralText(1),
             farming.Inventory.GetQuantity(kv.Key),
@@ -519,9 +570,10 @@ public sealed class Mod : IMod
 
     private static FarmingReading? CaptureFarming(Game game)
     {
-        var farming = game.PassiveActionManager.PassiveActions.OfType<FarmingPassiveComponent>().FirstOrDefault();
-        return farming == null ? null : Calculators.Farming(farming.ActivePlots.Values.Where(p => p.IsPurchased).Select(plot =>
+        var farming = Passive<FarmingPassiveComponent>(game);
+        return farming == null ? null : Calculators.Farming(farming.ActivePlots.Where(p => p.Value.IsPurchased).Select(place =>
         {
+            var plot = place.Value;
             var crop = plot.PlantedRecipe;
             return new PlotReading(
                 Crop: crop?.Recipe.DisplayName.Text,
@@ -530,7 +582,8 @@ public sealed class Mod : IMod
                 // As the game decides it: the crop itself may need something before it can be harvested automatically.
                 HarvestsItself: plot.AutoHarvest && (crop?.AutomationRequirements?.AreMet ?? true),
                 // Trees and such that only give bonuses.
-                NoHarvest: crop?.BonusesWhenGrown != null);
+                NoHarvest: crop?.BonusesWhenGrown != null,
+                Type: place.Key.Category.LocalId);
         }));
     }
 
@@ -542,7 +595,7 @@ public sealed class Mod : IMod
     {
         ranchingReading = null;
         moneyReading = null;
-        var ranching = game.PassiveActionManager.PassiveActions.OfType<RanchingPassiveComponent>().FirstOrDefault();
+        var ranching = Passive<RanchingPassiveComponent>(game);
         if (ranching == null) return;
 
         bool hasEnclosure = false;
