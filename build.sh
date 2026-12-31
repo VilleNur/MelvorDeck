@@ -9,7 +9,7 @@ fail() { echo "build.sh: $*" >&2; exit 1; }
 dotnet=${DOTNET_ROOT:+$DOTNET_ROOT/dotnet}
 dotnet=${dotnet:-dotnet}
 command -v "$dotnet" >/dev/null || fail "$dotnet not found"
-"$dotnet" --list-sdks | grep -q '^10\.' || fail "no .NET 10 SDK. On Arch or CachyOS: sudo pacman -S dotnet-sdk-10.0"
+grep -q '^10\.' <<<"$("$dotnet" --list-sdks)" || fail "no .NET 10 SDK. On Arch or CachyOS: sudo pacman -S dotnet-sdk-10.0"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 game=${GAME_DIR:-"$HOME/.local/share/Steam/steamapps/common/Melvor Idle 2"}
