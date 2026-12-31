@@ -191,7 +191,8 @@ var payload = new Payload(
     astro,
     snap,
     multiDrains,
-    86400);
+    86400,
+    new LimitReading("Iron Bar", 420));
 Snapshot.Publish(dir, payload);
 var file = Path.Combine(dir, "melvor-deck-v1.json");
 Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "user-private file");
@@ -203,6 +204,9 @@ Check(document.RootElement.GetProperty("astrology").GetProperty("MaxSeconds").Ge
 Check(document.RootElement.GetProperty("notices").GetArrayLength() == 3, "notices array serialized");
 Check(document.RootElement.GetProperty("activeDrains").GetArrayLength() == 3 && document.RootElement.GetProperty("activeDrains")[0].GetProperty("Name").GetString() == "Coal", "activeDrains array serialized");
 Check(document.RootElement.GetProperty("offlineMax").GetDouble() == 86400, "offline limit serialized");
+Check(document.RootElement.GetProperty("limit").GetRawText() == """{"Name":"Iron Bar","Seconds":420}""", "stop condition serialized, with the names the plugin reads");
+var unwritten = typeof(Payload).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)).Where(n => !document.RootElement.TryGetProperty(n, out _));
+Check(!unwritten.Any(), $"everything that is read is written{string.Concat(unwritten.Select(n => ", but not " + n))}");
 
 // ModSettings round-trip & defaults
 var settingsFile = Path.Combine(dir, "settings.json");

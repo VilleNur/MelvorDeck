@@ -522,7 +522,8 @@ internal static class Snapshot
             astrology = payload.Astrology,
             notices = payload.Notices,
             activeDrains = payload.ActiveDrains,
-            offlineMax = payload.OfflineMax
+            offlineMax = payload.OfflineMax,
+            limit = payload.Limit
         }, JsonOptions);
         using (var stream = new FileStream(temp, new FileStreamOptions
         {

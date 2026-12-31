@@ -77,6 +77,7 @@
 - Sounds left zombie processes, and a waiting banner made the plugin wake 100 times a second.
 - Swapped ammo went on as "Out", because the game's tracker still counts its use. `IsPutAway` leaves it out when the weapon has other ammo or needs none (0.16; made from the game's code, not yet seen in play).
 - With the game closed, all timers that have ended are at 0. What came first is told by when they ended (`ends`), not by the time left (0.19).
+- `Snapshot.Publish` has its own list of what goes into the file, and in 0.19.0 the stop condition wasn't on it, so the key never got its time. A test now compares the list with `Payload` (0.19.1).
 - An emptied number in the settings was saved as 0, which turned that warning off.
 - The old launch script passed its strict file permissions (umask) on to the game.
 
