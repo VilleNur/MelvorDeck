@@ -44,6 +44,7 @@
 | Crops that are ready share one row, "Wheat+" for more than one kind (0.16) | Asked for. Separate rows would push the other timers off the key. A tap lists the growing ones |
 | Priority goes by the game's type of crop: High, Normal, Low or Ignore (0.16) | Asked for. A higher one is shown before a sooner one, but not when it is beyond the hour limit. Ignored types give no warnings and no empty plots. The names in the settings are `farm` + the game's `LocalId` of the type |
 | Banners about problems go when the problem does (0.16) | Asked for. Stopped: something is being done. Bank full: a free slot, which is what the game itself checks. Rebuy fail: more of that animal than at the lowest, or auto-buy is off; having the money isn't enough, as the game tries only once. Constellation: another one or none is studied |
+| An item's banner goes when the item is selected or dragged in the bank, or equipped (0.18) | Asked for: it has then been noticed. Selling starts with selecting. The amount going down doesn't count, since activities use items up, and sorting has an action of its own. If one of these events breaks, a tap still works, so there is no other check |
 | "Stopped" has no time limit, other banners an hour (0.16) | Nothing else on the key says that nothing is being done |
 | Problems are shown before news (0.16) | A new item hid that the activity had stopped |
 | A cleared supply warning counts for its skill only (0.16) | It kept the next skill's warning away for a minute |

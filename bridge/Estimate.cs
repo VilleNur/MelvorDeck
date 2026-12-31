@@ -395,6 +395,12 @@ internal sealed class NoticeQueue
         }
     }
 
+    /// <summary>The player did something with this item, so its banner has been seen.</summary>
+    public void Handled(string item)
+    {
+        lock (_gate) _items.RemoveAll(n => n.Kind is "new_item" or "rare_drop" && n.Detail == item);
+    }
+
     public void Push(string kind, string title, string detail, string skill, long nowMs, long cooldownMs = 0, double? chance = null, bool replace = false)
     {
         lock (_gate)

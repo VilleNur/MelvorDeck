@@ -2,6 +2,7 @@
 // Strictly read-only: observes game state and events, never modifies saves, inventory, or actions.
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
+using GamesByMalcs.Melvor2.Components.Inventories;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
@@ -9,8 +10,10 @@ using GamesByMalcs.Melvor2.Components.Trackers;
 using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Data.Items;
+using GamesByMalcs.Melvor2.DataStructures;
 using GamesByMalcs.Melvor2.Entities;
 using GamesByMalcs.Melvor2.Entities.Astrology;
+using GamesByMalcs.Melvor2.Entities.Bank;
 using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.Farming;
 using GamesByMalcs.Melvor2.Entities.Fishing;
@@ -39,6 +42,9 @@ public sealed class Mod : IMod
     private ThievingActionComponent? _hookedThieving;
     private FishingActionComponent? _hookedFishing;
     private SlayerTasksComponent? _hookedSlayer;
+    private BankInventoryComponent? _hookedBank;
+    private EquipmentComponent? _hookedEquipment;
+    private readonly List<ToolbeltComponent> _hookedToolbelts = [];
     private string? _lastAstroConstellation;
     private bool _lastAstroMaxed;
 
@@ -136,6 +142,43 @@ public sealed class Mod : IMod
         _hookedSlayer = game.Entities.GetAllObjects().OfType<CombatEntity>().FirstOrDefault()?.SlayerTasks;
         if (_hookedSlayer != null)
             _hookedSlayer.TaskCompleted += OnSlayerTaskCompleted;
+
+        // Only for taking a new item's banner away: a tap does it too, so the rest goes on without them.
+        Part("handled items", () => HookItems(game));
+    }
+
+    private void HookItems(Game game)
+    {
+        _hookedBank = game.Entities.GetAllObjects().OfType<BankEntity>().FirstOrDefault()?.Inventory;
+        if (_hookedBank != null)
+        {
+            _hookedBank.ItemStackSelected += OnItemSelected;
+            _hookedBank.StacksChanged += OnBankChanged;
+        }
+        _hookedEquipment = game.Entities.GetAllObjects().OfType<CombatEntity>().FirstOrDefault()?.Equipment;
+        if (_hookedEquipment != null) _hookedEquipment.ItemEquipped += OnItemEquipped;
+        foreach (var belt in game.Entities.GetAllObjects().OfType<IToolbeltEntity>().Select(e => e.Toolbelt).Where(b => b != null).Distinct())
+        {
+            belt.ItemEquipped += OnToolEquipped;
+            _hookedToolbelts.Add(belt);
+        }
+    }
+
+    private void UnhookItems()
+    {
+        if (_hookedBank != null)
+        {
+            _hookedBank.ItemStackSelected -= OnItemSelected;
+            _hookedBank.StacksChanged -= OnBankChanged;
+            _hookedBank = null;
+        }
+        if (_hookedEquipment != null)
+        {
+            _hookedEquipment.ItemEquipped -= OnItemEquipped;
+            _hookedEquipment = null;
+        }
+        foreach (var belt in _hookedToolbelts) belt.ItemEquipped -= OnToolEquipped;
+        _hookedToolbelts.Clear();
     }
 
     private void UnhookAll()
@@ -161,6 +204,7 @@ public sealed class Mod : IMod
             _hookedSlayer.TaskCompleted -= OnSlayerTaskCompleted;
             _hookedSlayer = null;
         }
+        Part("handled items", UnhookItems);
         _potions = (null, []);
         _income.Clear();
         _notices.Clear();
@@ -336,6 +380,23 @@ public sealed class Mod : IMod
         string enemy = e.Enemy?.DisplayName.Text ?? "Task Complete";
         _notices.Push("slayer", "SLAYER DONE", enemy, "Slayer", nowMs);
     }
+
+    private void OnItemSelected(object? sender, ItemStackSelectedEventArgs e) => _faults.Event("selected items", () => Handled(e.ItemStack.Item));
+
+    private void OnBankChanged(object? sender, CollectionChangedEventArgs<IReadonlyItemStack> e) => _faults.Event("moved items", () => Moved(e));
+
+    private void OnItemEquipped(object? sender, ItemEquippedEventArgs e) => _faults.Event("equipped items", () => Handled(e.Item));
+
+    private void OnToolEquipped(object? sender, ToolbeltItemEventArgs e) => _faults.Event("equipped tools", () => Handled(e.Item.Item));
+
+    /// <summary>Only dragging moves a stack: sorting has an action of its own.</summary>
+    private void Moved(CollectionChangedEventArgs<IReadonlyItemStack> e)
+    {
+        if (e.Action != CollectionChangedAction.Move) return;
+        foreach (var stack in e.OldItems ?? []) Handled(stack.Item);
+    }
+
+    private void Handled(Item item) => _notices.Handled(item.DisplayName.GetPluralText(1));
 
     /// <summary>A game update can break one kind of reading. The others go on without it.</summary>
     private void Part(string name, Action read) => _faults.Part(name, read);

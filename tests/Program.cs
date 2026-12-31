@@ -89,6 +89,16 @@ solved.Clear("bank_full");
 solved.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 9_101_000, 600_000, replace: true);
 Check(solved.Snapshot(9_101_000)!.Any(n => n.Kind == "bank_full"), "a bank that is full again says so at once");
 
+var finds = new NoticeQueue();
+finds.Push("new_item", "NEW ITEM!", "Ring", "", 1_000);
+finds.Push("new_item", "NEW ITEM!", "Ring Mould", "", 1_100);
+finds.Push("rare_drop", "RARE DROP!", "Ring", "Thieving", 9_000);
+finds.Push("pet", "PET FOUND!", "Ring", "", 9_000);
+finds.Handled("Ring");
+Check(finds.Snapshot(9_500) is [{ Detail: "Ring Mould" }, { Kind: "pet" }], "handling an item takes only its own banners away");
+finds.Handled("Bread");
+Check(finds.Snapshot(9_500)!.Count == 2, "handling another item changes nothing");
+
 var herd = new Missing<string>();
 herd.Add("Cow", 5);
 herd.Add("Hen", 2);
