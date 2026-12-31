@@ -287,6 +287,10 @@ struct CountdownTrack {
     potions: HashSet<String>,
     /// Those the activity can do without, such as bait.
     optional: HashSet<String>,
+    /// Where the player told the game to stop, such as "Iron Bar" for a number of them. Its time is the channel "limit".
+    limit: String,
+    /// There is a limit, but it isn't known yet whether it comes before the materials run out.
+    limit_unsure: bool,
     /// Timers stand still from here on, because a closed game does.
     until: Option<f64>,
 }
@@ -378,6 +382,11 @@ impl CountdownTrack {
             let lvl_tag = format!("{lvl_skill}:{target}");
             self.update_channel("level", &lvl_tag, num(r, "LevelSeconds"), at, now, false);
 
+            let limit = &data["limit"];
+            self.limit = limit["Name"].as_str().unwrap_or("").to_string();
+            self.limit_unsure = limit.is_object() && num(limit, "Seconds").is_none();
+            self.update_channel("limit", &format!("{skill}:{}", self.limit), num(limit, "Seconds"), at, now, false);
+
             if let Some(arr) = data["activeDrains"].as_array() {
                 let mut seen: HashSet<String> = HashSet::new();
                 for item in arr {
@@ -402,6 +411,8 @@ impl CountdownTrack {
         } else {
             self.anchors.remove("active");
             self.anchors.remove("level");
+            self.anchors.remove("limit");
+            self.limit_unsure = false;
             self.active_drains.clear();
         }
 
@@ -442,10 +453,29 @@ impl CountdownTrack {
         self.anchors.get(channel).map(|a| self.left(a, now))
     }
 
-    /// The activity stops for lack of a material before the next level.
-    fn level_out_of_reach(&self, data: &Value, now: u64) -> bool {
-        let stops = self.active_drains_list(data, now).into_iter().find(|(name, _)| !self.is_potion(name) && !self.optional.contains(name));
-        matches!((stops, self.remaining("level", now)), (Some((_, stop)), Some(level)) if stop < level)
+    /// The activity stops before the next level, for lack of a material or because it was told to.
+    fn level_out_of_reach(&self, data: &Value) -> bool {
+        let r = &data["reading"];
+        let Some(level) = self.ends("level") else { return false };
+        let limit = self.ends("limit");
+        // Told to stop at that very level: the limit's own row says it.
+        if limit.is_some() && self.limit == format!("{} {}", r["LevelSkill"].as_str().unwrap_or(""), r["Target"]) {
+            return true;
+        }
+        let needed = self.active_drains.iter().filter(|(name, _)| !self.is_potion(name) && !self.optional.contains(*name));
+        let out =
+            if self.active_drains.is_empty() { self.ends("active") } else { needed.map(|(_, a)| a.deadline_ms).min_by(f64::total_cmp) };
+        out.into_iter().chain(limit).any(|stop| stop < level)
+    }
+
+    /// When a timer ends. Long after that, this still tells which of two came first.
+    fn ends(&self, channel: &str) -> Option<f64> {
+        self.anchors.get(channel).map(|a| a.deadline_ms)
+    }
+
+    /// Something for the activity is about to run out.
+    fn runs_low(&self, t: f64, cfg: &Config) -> bool {
+        cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec && !self.limit_unsure
     }
 
     /// When a timer ends, for those that end within a day and are still running.
@@ -481,14 +511,18 @@ impl CountdownTrack {
     }
 
     /// Returns all currently draining active items sorted soonest-first, potions included.
+    /// Without those that last until the activity stops at its limit.
     /// Falls back cleanly to single `reading.Resource` when connected to MelvorDeck <= 0.6.0.
     fn active_drains_list(&self, data: &Value, now: u64) -> Vec<(String, f64)> {
+        let limit = self.ends("limit");
+        let before_limit = |a: &Anchor| limit.is_none_or(|l| a.deadline_ms < l);
         if !self.active_drains.is_empty() {
-            let mut out: Vec<(String, f64)> = self.active_drains.iter().map(|(name, a)| (name.clone(), self.left(a, now))).collect();
+            let mut out: Vec<(String, f64)> =
+                self.active_drains.iter().filter(|(_, a)| before_limit(a)).map(|(name, a)| (name.clone(), self.left(a, now))).collect();
             out.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
             return out;
         }
-        if let Some(t) = self.remaining("active", now) {
+        if let Some(t) = self.anchors.get("active").filter(|a| before_limit(a)).map(|a| self.left(a, now)) {
             let name = data["reading"]["Resource"].as_str().filter(|s| !s.is_empty()).unwrap_or("Supply");
             return vec![(name.to_string(), t)];
         }
@@ -968,7 +1002,7 @@ fn notice_palette(kind: &str) -> (&'static str, Glyph, bool) {
         "test" => ("#68ebc6", Glyph::Star, true),
         "pet" | "new_item" => ("#ffd54f", Glyph::Star, true),
         "rare_drop" => ("#4ff0e0", Glyph::Star, true),
-        "slayer" | "mastery" => ("#7ee787", Glyph::Star, true),
+        "slayer" | "mastery" | "done" => ("#7ee787", Glyph::Star, true),
         "astro_max" => ("#d2a8ff", Glyph::Star, true),
         _ => ("#ff5c5c", Glyph::Alert, false),
     }
@@ -1331,7 +1365,7 @@ fn active_notices(data: &Value, dismissed: &HashSet<NoticeId>, cfg: &Config) -> 
         let (enabled, priority) = match kind {
             "test" => (true, 8),
             // Something to do comes before news.
-            "bank_full" | "stopped" | "rebuy_fail" => (cfg.notify_stops, 7),
+            "bank_full" | "stopped" | "done" | "rebuy_fail" => (cfg.notify_stops, 7),
             "pet" => (cfg.notify_pets, 6),
             "new_item" => {
                 // The mod names the skill only when it made the item.
@@ -1419,7 +1453,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
             let (potions, drains): (Vec<_>, Vec<_>) =
                 track.active_drains_list(data, now).into_iter().partition(|(name, _)| track.is_potion(name));
             for (name, t) in potions.into_iter().filter(|_| cfg.potions) {
-                let warn = cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec;
+                let warn = track.runs_low(t, cfg);
                 push(OverviewRow {
                     pinned: false,
                     pin_order: 0,
@@ -1432,7 +1466,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 });
             }
             if let Some((name, t)) = drains.into_iter().next() {
-                let warn = cfg.active_warn_sec > 0.0 && t <= cfg.active_warn_sec;
+                let warn = track.runs_low(t, cfg);
                 push(OverviewRow {
                     pinned: is_pin,
                     pin_order: 0,
@@ -1442,6 +1476,18 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     value_wide: track.stock(t, now, cfg),
                     color: if warn { "#ff7b72" } else { "#ffcc72" },
                     highlight: warn,
+                });
+            } else if let Some(t) = track.remaining("limit", now) {
+                let ends = |eta: String| if t > 0.0 { eta } else { "Done".into() };
+                push(OverviewRow {
+                    pinned: is_pin,
+                    pin_order: 0,
+                    sort_key: t,
+                    label: track.limit.clone(),
+                    value: ends(track.eta_compact(t, now, cfg)),
+                    value_wide: ends(track.eta(t, now, cfg)),
+                    color: "#7ee787",
+                    highlight: false,
                 });
             } else if data["astrology"].is_object() {
                 let astro = &data["astrology"];
@@ -1516,7 +1562,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
         let is_pin = cfg.ov_level == OverviewMode::Pin;
         if state == "active"
             && let Some(t) = track.remaining("level", now)
-            && (is_pin || !track.level_out_of_reach(data, now))
+            && (is_pin || !track.level_out_of_reach(data))
         {
             let lbl = match r["Target"].as_u64() {
                 Some(n) if n > 0 => format!("Lvl {n}"),
@@ -1784,10 +1830,9 @@ fn current_alerts(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config) 
     let mut candidates: Vec<Alert> = Vec::new();
     let r = &data["reading"];
 
-    if cfg.active_warn_sec > 0.0
-        && r["State"].as_str() == Some("active")
+    if r["State"].as_str() == Some("active")
         && let Some((res, t)) = track.supply(data, now, cfg)
-        && t <= cfg.active_warn_sec
+        && track.runs_low(t, cfg)
     {
         candidates.push(Alert {
             kind: "active",
@@ -1985,7 +2030,7 @@ fn build_scene(
             let glyph = [Glyph::Gem, Glyph::Chevron, Glyph::Leaf, Glyph::Wine, Glyph::Paw, Glyph::Coin, Glyph::Gem][row.pin_order];
             let next = after(&rows).into_iter().find(|r| !cfg.later && r.sort_key > 0.0 && r.sort_key < f64::MAX);
             let todo = match (row.pin_order, row.label.as_str()) {
-                _ if row.sort_key > 0.0 => "",
+                _ if row.sort_key > 0.0 || row.value == "Done" => "",
                 (2, "Plots") => "Plant",
                 (2, _) => "Harvest",
                 _ => "Now",
@@ -2816,6 +2861,49 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_before_the_materials_run_out_takes_their_place() {
+        let cfg = Config::from(&json!({"ovLevel": "auto", "trackPotions": true}));
+        let look = |limit: Value, at: u64, now: u64, away: bool| {
+            let mut data = reading(at, 600.0, &[]);
+            data["activeDrains"] = json!([
+                {"Name": "Tea", "Seconds": 200.0, "Potion": true}, {"Name": "Dough", "Seconds": 600.0}, {"Name": "Milk", "Seconds": 700.0}]);
+            (data["reading"]["LevelSkill"], data["reading"]["Target"]) = (json!("Cooking"), json!(80));
+            data["reading"]["LevelSeconds"] = json!(400.0);
+            data["limit"] = limit;
+            data["away"] = json!(away);
+            let mut track = CountdownTrack::default();
+            track.ingest(&data, now);
+            let rows: Vec<String> = overview_rows(&data, &track, now, &cfg, 4).iter().map(|r| format!("{} {}", r.label, r.value)).collect();
+            let alert = current_alerts(&data, &track, now, &cfg).first().map(|a| a.detail.clone());
+            (rows.join(", "), alert.unwrap_or_default())
+        };
+        let at = 1_000_000;
+        let limit = |name: &str, secs: f64| json!({"Name": name, "Seconds": secs});
+        let is = |rows: &str, alert: &str| (rows.to_string(), alert.to_string());
+        assert_eq!(look(Value::Null, at, at, false), is("Tea 3:20, Lvl 80 6:40, Dough 10:00", "Tea"));
+        // The dough and the level come after the limit. The potion doesn't.
+        assert_eq!(look(limit("Bread", 300.0), at, at, false), is("Tea 3:20, Bread 5:00", "Tea"));
+        assert_eq!(look(limit("Bread", 100.0), at, at, false), is("Bread 1:40", ""));
+        assert_eq!(look(limit("Bread", 900.0), at, at, false), is("Tea 3:20, Lvl 80 6:40, Dough 10:00", "Tea"));
+        // The same level only once.
+        assert_eq!(look(limit("Cooking 80", 410.0), at, at, false), is("Tea 3:20, Cooking 80 6:50", "Tea"));
+        // Not known yet: no warning about something that may not run out.
+        assert_eq!(look(json!({"Name": "Bread"}), at, at, false).1, "");
+        // It was reached while the game was closed.
+        assert_eq!(look(limit("Bread", 100.0), at, at + 3_600_000, true).0, "Bread Done");
+        // Or something ran out before it.
+        assert_eq!(look(limit("Bread", 900.0), at, at + 3_600_000, true).0, "Tea Out, Dough Out, Lvl 80 Done");
+    }
+
+    #[test]
+    fn a_reached_limit_is_shown_with_the_problems() {
+        let data = reading(10_000, 9_000.0, &[(1, "done", 9_000), (2, "new_item", 9_500)]);
+        let shown = |s: Value| active_notices(&data, &HashSet::new(), &Config::from(&s)).iter().map(|n| n.kind.clone()).collect::<Vec<_>>();
+        assert_eq!(shown(json!({})), ["done", "new_item"]);
+        assert_eq!(shown(json!({"notifyStops": false})), ["new_item"]);
+    }
+
+    #[test]
     fn levels_are_off_unless_wanted() {
         let mut data = reading(1_000_000, 5_000.0, &[]);
         data["reading"]["Target"] = json!(73);
@@ -2964,11 +3052,11 @@ mod tests {
         data["activeDrains"] = json!([{"Name": "Worm", "Seconds": 300.0, "Optional": true}]);
         let mut track = CountdownTrack::default();
         track.ingest(&data, 1_000_100);
-        assert!(!track.level_out_of_reach(&data, 1_000_100));
+        assert!(!track.level_out_of_reach(&data));
         data["at"] = json!(1_001_000);
         data["activeDrains"][0]["Optional"] = Value::Null;
         track.ingest(&data, 1_001_100);
-        assert!(track.level_out_of_reach(&data, 1_001_100));
+        assert!(track.level_out_of_reach(&data));
     }
 
     #[test]

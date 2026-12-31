@@ -89,6 +89,36 @@ solved.Clear("bank_full");
 solved.Push("bank_full", "BANK FULL!", "Items lost", "Bank", 9_101_000, 600_000, replace: true);
 Check(solved.Snapshot(9_101_000)!.Any(n => n.Kind == "bank_full"), "a bank that is full again says so at once");
 
+var limitA = new object();
+// 600 things, one each 2 seconds, and a look each second.
+(double? Seconds, bool Learning) Follow(Pace pace, object of, long from, int seconds, Func<int, double> done)
+{
+    (double?, bool) left = (null, false);
+    for (int s = 0; s <= seconds; s++) left = pace.Left(of, done(s) / 600, from + s * 1000);
+    return left;
+}
+var pace = new Pace();
+Check(Follow(pace, limitA, 0, 5, s => s / 2) is (null, true), "a limit is not timed from the first seconds");
+Check(Follow(pace, limitA, 6_000, 294, s => (s + 6) / 2) is ({ } left, false) && Math.Abs(left - 900) < 3, "150 of 600 in 5 minutes leaves 15 minutes");
+Check(Follow(pace, limitA, 301_000, 300, s => 150 + s) is ({ } faster, false) && Math.Abs(faster - 150) < 3, "twice as fast is noticed in 5 minutes");
+Check(pace.Left(limitA, 1, 602_000) is (0.0, false), "a reached limit");
+Check(pace.Left(new object(), 0.5, 603_000) is (null, true), "another limit starts over");
+Check(Follow(new Pace(), limitA, 0, 70, _ => 5) is (null, false), "a limit that doesn't come closer is given up after a minute");
+Check(new Pace().Left(limitA, double.NaN, 0) is (null, false), "a limit without a size");
+var slept = new Pace();
+Follow(slept, limitA, 0, 60, s => s / 2);
+Check(slept.Left(limitA, 0.9, 3_600_000) is (null, true), "after a sleep it starts over");
+var sold = new Pace();
+Follow(sold, limitA, 0, 60, s => s / 2);
+Check(sold.Left(limitA, 0.01, 61_000).Seconds == null, "selling products starts over");
+var halted = new Pace();
+var before = Follow(halted, limitA, 0, 60, s => s / 2);
+Check(Follow(halted, limitA, 61_000, 40, _ => 30) is ({ } waits, false) && Math.Abs(waits - before.Seconds!.Value) < 4, "without progress the time stands still");
+var ended = new NoticeQueue();
+ended.Push("done", "DONE!", "Iron Bar", "", 1_000, replace: true);
+for (int i = 0; i < 9; i++) ended.Push("new_item", "NEW ITEM!", $"Item {i}", "", 9_000_000);
+Check(ended.Snapshot(9_000_000)!.Any(n => n.Kind == "done"), "done stays until it is seen or something is started");
+
 Check(Making.By("Crafting", ["Crafting", "Thieving"]) == "Crafting", "an item made now");
 Check(Making.By("Thieving", ["Crafting", "Thieving"]) == "", "the same item, but stolen");
 Check(Making.By("Cooking", ["Farming"]) == "", "a harvest while cooking isn't cooked");

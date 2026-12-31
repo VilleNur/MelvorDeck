@@ -46,6 +46,7 @@
 | Banners about problems go when the problem does (0.16) | Asked for. Stopped: something is being done. Bank full: a free slot, which is what the game itself checks. Rebuy fail: more of that animal than at the lowest, or auto-buy is off; having the money isn't enough, as the game tries only once. Constellation: another one or none is studied |
 | An item's banner goes when the item is selected or dragged in the bank, or equipped (0.18) | Asked for: it has then been noticed. Selling starts with selecting. The amount going down doesn't count, since activities use items up, and sorting has an action of its own. If one of these events breaks, a tap still works, so there is no other check |
 | New items: all, only found ones, or off (0.18) | Asked for a filter by skill. One menu instead of a checkbox for each skill. An item counts as made when the skill being used is a making skill and the item's tag says that skill makes it: a fifth of the items can be both made and found. Not known counts as found. The mod sends the skill, the plugin filters |
+| The game's stop condition ends the activity's timer (0.19) | Asked for: the key counted to the end of the iron ore, not to the 600 bars. All six choices in the seven skills that have them. The first of material and limit is shown, and what lasts until the limit gives no warning. The speed is measured from the game's own progress (`Pace`), as each choice counts something else; a level is counted in XP. "DONE!" goes with the problems, since the game stops without a word. Made from the game's code, not yet seen in play |
 | "Stopped" has no time limit, other banners an hour (0.16) | Nothing else on the key says that nothing is being done |
 | Problems are shown before news (0.16) | A new item hid that the activity had stopped |
 | A cleared supply warning counts for its skill only (0.16) | It kept the next skill's warning away for a minute |
@@ -75,6 +76,7 @@
 - Dismissed banners came back after a page switch, and alarms sounded again with each small change in the estimate.
 - Sounds left zombie processes, and a waiting banner made the plugin wake 100 times a second.
 - Swapped ammo went on as "Out", because the game's tracker still counts its use. `IsPutAway` leaves it out when the weapon has other ammo or needs none (0.16; made from the game's code, not yet seen in play).
+- With the game closed, all timers that have ended are at 0. What came first is told by when they ended (`ends`), not by the time left (0.19).
 - An emptied number in the settings was saved as 0, which turned that warning off.
 - The old launch script passed its strict file permissions (umask) on to the game.
 

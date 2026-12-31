@@ -85,6 +85,9 @@ internal record DrainItem(
     bool? Potion = null,
     bool? Optional = null);
 
+/// <summary>Where the player told the game to stop. Seconds is null while it isn't known yet how fast that comes.</summary>
+internal record LimitReading(string Name, double? Seconds = null);
+
 internal record Payload(
     Reading Reading,
     WineReading? Wine = null,
@@ -94,7 +97,8 @@ internal record Payload(
     AstrologyReading? Astrology = null,
     IReadOnlyList<NoticeReading>? Notices = null,
     IReadOnlyList<DrainItem>? ActiveDrains = null,
-    double? OfflineMax = null);
+    double? OfflineMax = null,
+    LimitReading? Limit = null);
 
 internal sealed class Estimate(double duration)
 {
@@ -171,6 +175,52 @@ internal sealed class IncomeMemory<T> where T : notnull
     }
 
     public void Clear() => (_last, _since) = (null, null);
+}
+
+/// <summary>How long until something that goes on in steps is complete, from the steps of the last minutes.</summary>
+internal sealed class Pace
+{
+    private const long WindowMs = 300_000;
+    private const long GapMs = 5_000; // the computer slept, or the game caught up
+    private const long LearnMs = 60_000;
+    private const long EnoughMs = 10_000;
+    private const int EnoughSteps = 4;
+    private readonly List<(long At, double Progress)> _steps = [];
+    private object? _of;
+    private double _progress;
+    private long _since, _seen;
+
+    /// <param name="of">What this is about. Another one starts over.</param>
+    /// <param name="progress">0 at the start, 1 when complete.</param>
+    /// <returns>The seconds left if they are known, and whether they may still become known.</returns>
+    public (double? Seconds, bool Learning) Left(object of, double progress, long nowMs)
+    {
+        if (!double.IsFinite(progress)) return (null, false);
+        if (!ReferenceEquals(of, _of) || nowMs - _seen > GapMs || nowMs < _seen)
+        {
+            (_of, _since, _progress) = (of, nowMs, progress);
+            _steps.Clear();
+        }
+        _seen = nowMs;
+        if (progress >= 1) return (0, false);
+        if (progress < _progress) _steps.Clear(); // such as products sold
+        else if (progress > _progress) _steps.Add((nowMs, progress));
+        _progress = progress;
+        while (_steps.Count > EnoughSteps && nowMs - _steps[0].At > WindowMs) _steps.RemoveAt(0);
+
+        if (_steps.Count < EnoughSteps || _steps[^1].At - _steps[0].At < EnoughMs) return (null, nowMs - _since < LearnMs);
+        var (first, last) = (_steps[0], _steps[^1]);
+        double took = (last.At - first.At) / 1000.0;
+        // Between two steps the time goes on, but not past the next one.
+        double since = Math.Min((nowMs - last.At) / 1000.0, took / (_steps.Count - 1));
+        return (Math.Max(0, (1 - last.Progress) * took / (last.Progress - first.Progress) - since), false);
+    }
+
+    public void Clear()
+    {
+        _of = null;
+        _steps.Clear();
+    }
 }
 
 internal static class Calculators
@@ -380,7 +430,8 @@ internal sealed class NoticeQueue
 {
     private const int MaxNotices = 6;
     private const string Stopped = "stopped";
-    private static readonly string[] Problems = [Stopped, "bank_full", "rebuy_fail"];
+    private const string Done = "done";
+    private static readonly string[] Problems = [Stopped, Done, "bank_full", "rebuy_fail"];
     private readonly object _gate = new();
     private readonly List<NoticeReading> _items = new();
     private readonly Dictionary<string, long> _recentNewItems = new(StringComparer.OrdinalIgnoreCase);
@@ -438,7 +489,7 @@ internal sealed class NoticeQueue
         lock (_gate)
         {
             // That nothing is being done stays true, however long ago it began.
-            _items.RemoveAll(n => n.Kind != Stopped && nowMs - n.At > maxAgeMs);
+            _items.RemoveAll(n => n.Kind is not (Stopped or Done) && nowMs - n.At > maxAgeMs);
             return _items.Count > 0 ? _items.ToArray() : null;
         }
     }

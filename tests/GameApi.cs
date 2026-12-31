@@ -52,7 +52,7 @@ internal static class GameApi
         empty.GetType().GetProperty("IsSaveLoaded")!.SetValue(empty, true);
         mod.GetField("_hookedGame", own)!.SetValue(instance, empty);
         var events = mod.GetMethods(own).Where(m => m.Name.StartsWith("On") && m.GetParameters() is [{ Name: "sender" }, _]).ToList();
-        if (events.Count != 9) throw new Exception($"{events.Count} game events instead of 9");
+        if (events.Count != 11) throw new Exception($"{events.Count} game events instead of 11");
         foreach (var handler in events)
         {
             int before = log.Count;

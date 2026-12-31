@@ -1,12 +1,17 @@
 // Uses the Melvor Mod Loader API by falorfrozen.
 // Strictly read-only: observes game state and events, never modifies saves, inventory, or actions.
 using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.Actions;
+using GamesByMalcs.Melvor2.Components.ActionUntilX;
+using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.Equipment;
+using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Inventories;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Components.Trackers;
+using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Data.Items;
@@ -15,12 +20,14 @@ using GamesByMalcs.Melvor2.Entities;
 using GamesByMalcs.Melvor2.Entities.Astrology;
 using GamesByMalcs.Melvor2.Entities.Bank;
 using GamesByMalcs.Melvor2.Entities.Combat;
+using GamesByMalcs.Melvor2.Entities.Cooking;
 using GamesByMalcs.Melvor2.Entities.Farming;
 using GamesByMalcs.Melvor2.Entities.Fishing;
 using GamesByMalcs.Melvor2.Entities.Herblore;
 using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Thieving;
 using GamesByMalcs.Melvor2.EventLog;
+using GamesByMalcs.Melvor2.Goals;
 using MelvorModLoader;
 
 namespace MelvorDeck;
@@ -45,6 +52,10 @@ public sealed class Mod : IMod
     private BankInventoryComponent? _hookedBank;
     private EquipmentComponent? _hookedEquipment;
     private readonly List<ToolbeltComponent> _hookedToolbelts = [];
+    private readonly Pace _pace = new();
+    private object? _hookedLimit; // an IActiveGoal or a Condition
+    private string _limitName = "";
+    private string? _reached; // the name of a limit that was reached, until the activity has stopped
     private string? _lastAstroConstellation;
     private bool _lastAstroMaxed;
 
@@ -205,6 +216,9 @@ public sealed class Mod : IMod
             _hookedSlayer = null;
         }
         Part("handled items", UnhookItems);
+        Part("stop conditions", () => HookLimit(null));
+        _reached = null;
+        _pace.Clear();
         _potions = (null, []);
         _income.Clear();
         _notices.Clear();
@@ -268,7 +282,7 @@ public sealed class Mod : IMod
     }
 
     private string MadeWith(Item item) => Making.By(
-        _hookedGame?.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted)?.Entity.LocalId,
+        _hookedGame is { } game ? Doing(game)?.Entity.LocalId : null,
         item.BankTags.Where(t => t.IsProduct).Select(t => t.BankTag.LocalId));
 
     // The game adds a repeat to the entry it has already logged (for 60 hours when an item is lost to a
@@ -299,7 +313,19 @@ public sealed class Mod : IMod
     {
         Part("whether something is being done", () =>
         {
-            if (game.ActionManager.ActiveActions.Any(a => a.IsStarted)) _notices.Clear("stopped");
+            if (Doing(game) is { } action)
+            {
+                _notices.Clear("stopped");
+                _notices.Clear("done");
+                if (!action.QueueStop) _reached = null;
+            }
+            else if (_reached is { } name)
+            {
+                // The materials may have run out with the last one. It is done all the same.
+                _notices.Clear("stopped");
+                _notices.Push("done", "DONE!", name, "", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), replace: true);
+                _reached = null;
+            }
         });
         // An item is lost when it needs a new slot and there is none.
         Part("bank space", () =>
@@ -314,6 +340,58 @@ public sealed class Mod : IMod
                         : null))
                 _notices.Clear("rebuy_fail");
         });
+    }
+
+    private static ActionComponent? Doing(Game game) => game.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted);
+
+    /// <summary>The stop condition that the player set for the activity. The game counts towards it by itself.</summary>
+    private LimitReading? CaptureLimit(Game game, long nowMs)
+    {
+        var action = Doing(game);
+        var until = action?.Entity.Components.Values.OfType<ActionUntilXComponent>().FirstOrDefault();
+        object? limit = (object?)until?.StopGoal ?? until?.StopCondition;
+        HookLimit(limit);
+        if (action == null || limit == null) return null;
+
+        (_limitName, double progress) = limit switch
+        {
+            // The game would count this in whole levels.
+            LevelCondition level => ($"{level.Component.Entity.DisplayName.Text} {level.Level}",
+                level.Component.Xp / level.Component.Table.GetXpForLevel(level.Level)),
+            Condition condition => (Product(action), condition.ProgressPercent),
+            _ => (Product(action), ((IActiveGoal)limit).ProgressPercent),
+        };
+        var (seconds, learning) = _pace.Left(limit, progress, nowMs);
+        return seconds != null || learning ? new(_limitName, seconds) : null;
+    }
+
+    private static string Product(ActionComponent action) => action switch
+    {
+        ArtisanActionComponent artisan => artisan.CreatingRecipe?.DisplayName.Text,
+        CookingActionComponent cooking => cooking.CreatingRecipe?.DisplayName.Text,
+        HerbloreActionComponent herblore => herblore.CreatingRecipe?.DisplayName.Text,
+        _ => null
+    } ?? action.Entity.DisplayName.Text;
+
+    private void HookLimit(object? limit)
+    {
+        if (ReferenceEquals(limit, _hookedLimit)) return;
+        var old = _hookedLimit;
+        _hookedLimit = limit;
+        if (old is IActiveGoal oldGoal) oldGoal.IsCompleteChanged -= OnGoalComplete;
+        else if (old is Condition oldCondition) oldCondition.Met -= OnConditionMet;
+        if (limit is IActiveGoal goal) goal.IsCompleteChanged += OnGoalComplete;
+        else if (limit is Condition condition) condition.Met += OnConditionMet;
+    }
+
+    private void OnGoalComplete(object? sender, ValueChangedEventArgs<bool> e) => _faults.Event("reached amounts", () => LimitReached(e.NewValue));
+
+    private void OnConditionMet(object? sender, ConditionMetEventArgs e) => _faults.Event("reached stop conditions", () => LimitReached(e.IsMet));
+
+    // The game stops now, or when it is done with the current one. The banner waits for that, see ClearSolved.
+    private void LimitReached(bool reached)
+    {
+        if (reached && IsLiveGameplay()) _reached = _limitName;
     }
 
     private static T? Passive<T>(Game game) where T : class => game.PassiveActionManager.PassiveActions.OfType<T>().FirstOrDefault();
@@ -418,6 +496,8 @@ public sealed class Mod : IMod
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var active = new Activity(new("unsupported"), Earning: true);
         Part("the activity", () => active = CaptureActive(game));
+        LimitReading? limit = null;
+        Part("stop conditions", () => limit = CaptureLimit(game, nowMs));
         var income = _income.Rates(active.Earning, active.IncomeSeconds, active.Income ?? [], nowMs);
 
         WineReading? wine = null;
@@ -452,7 +532,7 @@ public sealed class Mod : IMod
             _lastAstroMaxed = false;
         }
 
-        return new(active.Reading, wine, farming, ranching, money, astrology, _notices.Snapshot(nowMs), active.Drains, offlineMax);
+        return new(active.Reading, wine, farming, ranching, money, astrology, _notices.Snapshot(nowMs), active.Drains, offlineMax, limit);
     }
 
     // On its own, so that Part can catch it if the game no longer has these.
@@ -469,7 +549,7 @@ public sealed class Mod : IMod
 
     private Activity CaptureActive(Game game)
     {
-        var action = game.ActionManager.ActiveActions.FirstOrDefault(a => a.IsStarted);
+        var action = Doing(game);
         if (action == null) return new(new("idle"));
         var skill = action.Entity.DisplayName.Text;
         TrackerComponent? tracker = action.Entity switch

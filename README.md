@@ -11,7 +11,7 @@
 ## What it shows
 
 - **Timers:** supplies of the current activity, crops you harvest by hand, wine, ranch food and ranch money. Optional: next level, potions, unplanted plots, petting and enclosure repairs.
-- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Banners about problems go away by themselves when the problem is solved in the game, and an item's banner when you click, equip or drag the item. New items can be limited to the ones you find, without those you cook, smith or craft. Sounds are optional. These come only while the game is open.
+- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Banners about problems go away by themselves when the problem is solved in the game, and an item's banner when you click, equip or drag the item. If you set a stop condition in the game, the key shows the time until that when it comes before the materials run out, and "DONE!" when it is reached. New items can be limited to the ones you find, without those you cook, smith or craft. Sounds are optional. These come only while the game is open.
 - **Limit:** when the game stops making progress because it has been closed too long.
 
 Times are estimates from your recent use, so luck or a change of activity moves them.
