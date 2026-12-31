@@ -47,6 +47,11 @@
 | "Stopped" has no time limit, other banners an hour (0.16) | Nothing else on the key says that nothing is being done |
 | Problems are shown before news (0.16) | A new item hid that the activity had stopped |
 | A cleared supply warning counts for its skill only (0.16) | It kept the next skill's warning away for a minute |
+| The options stay in OpenDeck, not in the mod's window (0.17) | Moving those about the game was considered and turned down: they could then be changed only while the game is open, all keys would share them, and the loader offers no ready-made options, so each control is built by hand and can't be tested without the game. The mod's window has only what the mod itself does |
+| The settings page goes by topic: timer, warning and extras of one thing together, then looks and sound (0.17) | They were in separate sections. The names of the settings are the same as before |
+| The page shows what grows in each type of crop (0.17) | "Mill farm" alone doesn't tell what it is. The page asks with `crops` when it opens and when Farming is unfolded, and the plugin answers from the last readings, also with the game closed |
+| "Send every" is gone, always once a second (0.17) | Slower only made the key lag |
+| The mod's window says what can't be read, and shows its version (0.17) | A reading that broke in a game update only disappeared from the key, and the reason was only in the log. The mod and the plugin are separate downloads. A banner event that failed is listed until the game restarts, as there is no telling when it works again |
 | Money keeps the last income for up to 3 minutes after a change of activity (0.11) | The tracker starts from nothing then, and no income looked like running out of GP |
 | Each kind of reading fails on its own (0.11) | A game update that breaks one shouldn't blank the key. The loader's log names it |
 | Banner events only pass on to another method, through `Faults.Event` (0.15.1) | The game raises them in the middle of its own work. After a game update, a method that uses something that is gone fails before its first line, so its own `try` is too late. Errors are logged once |

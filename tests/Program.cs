@@ -163,14 +163,15 @@ Check(document.RootElement.GetProperty("offlineMax").GetDouble() == 86400, "offl
 var settingsFile = Path.Combine(dir, "settings.json");
 var logged = new List<string>();
 var s1 = ModSettings.Load(settingsFile, logged.Add);
-Check(s1.Enabled && s1.UseAutoLongestWindow && s1.ClampedIntervalMs == 1000, "default mod settings");
+Check(s1.Enabled && s1.UseAutoLongestWindow, "default mod settings");
 s1.Enabled = false;
 s1.SmoothingMode = "selected";
-s1.IntervalMs = 2000;
 s1.Save(settingsFile, logged.Add);
 var s2 = ModSettings.Load(settingsFile, logged.Add);
-Check(!s2.Enabled && !s2.UseAutoLongestWindow && s2.ClampedIntervalMs == 2000, "mod settings save/load round-trip");
+Check(!s2.Enabled && !s2.UseAutoLongestWindow, "mod settings save/load round-trip");
 Check(logged.Count == 0, "nothing logged when settings work");
+File.WriteAllText(settingsFile, """{"Enabled": false, "IntervalMs": 3000, "SmoothingMode": "auto", "ClampedIntervalMs": 3000}""");
+Check(ModSettings.Load(settingsFile, logged.Add) is { Enabled: false, UseAutoLongestWindow: true } && logged.Count == 0, "settings from an older version still load");
 File.WriteAllText(settingsFile, "{ broken");
 Check(ModSettings.Load(settingsFile, logged.Add).Enabled && logged is [var unread] && unread.StartsWith("Can't read the settings"), "broken settings are logged and the usual ones used");
 s1.Save(Path.Combine(settingsFile, "in-a-file", "settings.json"), logged.Add);
@@ -178,12 +179,15 @@ Check(logged is [_, var unsaved] && unsaved.StartsWith("Can't save the settings"
 
 // Errors in one part
 logged.Clear();
+Check(new Faults(logged.Add).Summary() == null, "nothing to say when all works");
 var faults = new Faults(logged.Add);
 for (int i = 0; i < 3; i++) faults.Event("pets", () => throw new MissingMethodException("Method not found: 'Pet.Name'."));
 Check(logged is ["Can't show banners for pets: MissingMethodException: Method not found: 'Pet.Name'."], "a broken event is logged once and says what is missing");
 faults.Event("pets", () => { });
+Check(faults.Summary() == "Can't read: banners for pets. " + Faults.Advice, "the window says what doesn't work");
 Check(logged.Count == 1, "events that work in between don't fill the log");
 faults.Part("wine", () => throw new InvalidOperationException("in /some/path"));
+Check(faults.Summary() == "Can't read: banners for pets, wine. " + Faults.Advice, "all that doesn't work, without the path");
 faults.Part("wine", () => { });
 faults.Part("wine", () => { });
 Check(logged.Count == 3 && logged[1].StartsWith("Can't read wine: InvalidOperationException") && !logged[1].Contains("/some") && logged[2] == "Reading wine works again.", "a reading logs its failure and recovery");

@@ -232,6 +232,22 @@ fn crops(data: &Value, now: u64) -> Vec<Crop> {
     crops
 }
 
+/// For the settings page: the names of the crops of each type, the ready and then the soonest first.
+fn growing(data: &Value, now: u64) -> Value {
+    let mut crops = crops(data, now);
+    crops.retain(|c| !c.kind.is_empty() && !c.name.is_empty());
+    crops.sort_by(|a, b| (a.ready == 0).cmp(&(b.ready == 0)).then(a.secs.unwrap_or(0.0).total_cmp(&b.secs.unwrap_or(0.0))));
+    let mut types = serde_json::Map::new();
+    for c in crops {
+        let name = if c.ready > 0 { format!("{} (ready)", c.name) } else { c.name };
+        match types.get_mut(&c.kind) {
+            Some(Value::String(names)) => *names += &format!(", {name}"),
+            _ => drop(types.insert(c.kind, json!(name))),
+        }
+    }
+    Value::Object(types)
+}
+
 /// The crops that are wanted, those with a higher priority first.
 fn wanted_crops(data: &Value, now: u64, cfg: &Config) -> Vec<Crop> {
     let mut crops: Vec<(u8, Crop)> = crops(data, now).into_iter().filter_map(|c| Some((cfg.crop_rank(&c.kind)?, c))).collect();
@@ -2177,6 +2193,10 @@ fn handle(keys: &mut HashMap<String, Key>, deck: &Deck, event: Value, data: &Val
         return;
     }
     let context = event.context();
+    if event.event() == "sendToPlugin" && event["payload"]["cmd"] == "crops" {
+        deck.send_to_pi(&context, ACTION, json!({"crops": growing(data, now_ms())}));
+        return;
+    }
     let id = context.to_string();
     if event.event() == "willAppear" {
         let mut key = Key::new(context, event.controller().to_string(), event.settings());
@@ -2847,6 +2867,24 @@ mod tests {
         let (rows, alerts) = see(&data, json!({"farmHerbs": "ignore", "farmAllotments": "ignore", "overviewMaxHours": 0}), false);
         assert_eq!((rows.as_str(), alerts.as_str()), ("Oak Tree", ""));
         assert_eq!(label("Barrentoe Herb+", 10), "Barrento…+");
+    }
+
+    #[test]
+    fn the_settings_page_hears_what_grows() {
+        let crop =
+            |kind: &str, name: &str, ready: u64, secs: Option<f64>| json!({"Type": kind, "Crop": name, "Ready": ready, "Seconds": secs});
+        let mut data = reading(1_000_000, 5_000.0, &[]);
+        data["farming"] = json!({"Crops": [
+            crop("Orchard", "Cherry Tree", 0, Some(900.0)), crop("Orchard", "Apple Tree", 0, Some(600.0)),
+            crop("MillFarm", "Sugarcane", 0, Some(60.0)), crop("MillFarm", "Wheat", 1, Some(3600.0)),
+            {"Type": "Herbs", "Crop": "", "Ready": 0, "Empty": 6}]});
+        assert_eq!(growing(&data, 1_000_100), json!({"Orchard": "Apple Tree, Cherry Tree", "MillFarm": "Wheat (ready), Sugarcane"}));
+        // The game is closed, and the apples have had their time.
+        data["away"] = json!(true);
+        assert_eq!(growing(&data, 1_700_000)["Orchard"], "Apple Tree (ready), Cherry Tree");
+        // A mod before 0.16, or no readings at all.
+        assert_eq!(growing(&json!({"farming": {"ReadyCount": 2, "NextCrop": "Wheat", "NextSeconds": 5.0}}), 1), json!({}));
+        assert_eq!(growing(&Value::Null, 1), json!({}));
     }
 
     #[test]

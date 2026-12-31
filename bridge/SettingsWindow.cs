@@ -13,6 +13,7 @@ internal sealed class SettingsWindow
 
     private CanvasLayer? _layer;
     private Label? _statusLabel;
+    private Label? _problemLabel;
     private readonly List<Action> _refreshControls = new();
 
     public bool IsOpen => _layer != null && GodotObject.IsInstanceValid(_layer) && _layer.Visible;
@@ -40,6 +41,15 @@ internal sealed class SettingsWindow
     {
         if (_statusLabel != null && GodotObject.IsInstanceValid(_statusLabel) && IsOpen)
             _statusLabel.Text = text;
+    }
+
+    /// <summary>The status, and what doesn't work, if anything.</summary>
+    public void UpdateLiveStatus(string text, string? problem)
+    {
+        UpdateLiveStatus(text);
+        if (_problemLabel == null || !GodotObject.IsInstanceValid(_problemLabel) || !IsOpen) return;
+        _problemLabel.Text = problem ?? "";
+        _problemLabel.Visible = problem != null;
     }
 
     private void Save()
@@ -78,7 +88,7 @@ internal sealed class SettingsWindow
         col.AddThemeConstantOverride("separation", 10);
         panel.AddChild(col);
 
-        var title = new Label { Text = "MELVORDECK" };
+        var title = new Label { Text = $"MELVORDECK {typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3)}" };
         title.AddThemeFontSizeOverride("font_size", 18);
         title.AddThemeColorOverride("font_color", new Color(1.0f, 0.8f, 0.45f));
         col.AddChild(title);
@@ -101,6 +111,11 @@ internal sealed class SettingsWindow
         _statusLabel.AddThemeColorOverride("font_color", new Color(0.41f, 0.92f, 0.78f));
         col.AddChild(_statusLabel);
 
+        _problemLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, Visible = false };
+        _problemLabel.AddThemeFontSizeOverride("font_size", 13);
+        _problemLabel.AddThemeColorOverride("font_color", new Color(1.0f, 0.65f, 0.34f));
+        col.AddChild(_problemLabel);
+
         col.AddChild(new HSeparator());
 
         AddToggleRow(
@@ -118,22 +133,6 @@ internal sealed class SettingsWindow
                 : "Uses the period chosen in the game's tracker. Reacts faster, but jumps more.",
             () => _settings.UseAutoLongestWindow ? "Steady" : "Quick",
             () => { _settings.SmoothingMode = _settings.UseAutoLongestWindow ? "selected" : "auto"; Save(); });
-
-        AddCycleRow(
-            col,
-            "Send every",
-            null,
-            () => $"{_settings.ClampedIntervalMs / 1000}s",
-            () =>
-            {
-                _settings.IntervalMs = _settings.ClampedIntervalMs switch
-                {
-                    1000 => 2000,
-                    2000 => 3000,
-                    _ => 1000
-                };
-                Save();
-            });
 
         col.AddChild(new HSeparator());
 
@@ -193,7 +192,7 @@ internal sealed class SettingsWindow
         AddHint(parent).Text = hint;
     }
 
-    private void AddCycleRow(VBoxContainer parent, string text, Func<string>? hint, Func<string> getLabel, Action cycle)
+    private void AddCycleRow(VBoxContainer parent, string text, Func<string> hint, Func<string> getLabel, Action cycle)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 8);
@@ -206,13 +205,13 @@ internal sealed class SettingsWindow
         void Sync()
         {
             btn.Text = getLabel();
-            if (help != null) help.Text = hint!();
+            if (help != null) help.Text = hint();
             StyleButton(btn, true);
         }
         btn.Pressed += () => { cycle(); Sync(); };
         row.AddChild(btn);
         parent.AddChild(row);
-        if (hint != null) help = AddHint(parent);
+        help = AddHint(parent);
         Sync();
         _refreshControls.Add(Sync);
     }

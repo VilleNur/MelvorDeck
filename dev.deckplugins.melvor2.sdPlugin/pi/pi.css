@@ -15,3 +15,5 @@ input[type=checkbox] { accent-color: #68ebc6; }
 .btn-row { display: flex; gap: 6px; margin-top: 8px; }
 .btn-row .btn { flex: 1; text-align: center; }
 .sep { border: 0; border-top: 1px solid #2c2c2c; margin: 8px 0; }
+.crops { grid-column: 2; margin-top: -4px; }
+.crops:empty { display: none; }

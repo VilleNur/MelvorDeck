@@ -67,17 +67,17 @@ public sealed class Mod : IMod
                 next = 0;
             },
             onChanged: () => next = 0);
-        ctx.AddWindow("MelvorDeck", () => _window.Toggle());
+        ctx.AddWindow("MelvorDeck", () => { _window.Toggle(); next = 0; });
 
         bool failed = false;
         ctx.Frame += () =>
         {
             long now = Environment.TickCount64;
             if (now < next) return;
-            next = now + _settings.ClampedIntervalMs;
+            next = now + 1000;
             if (!_settings.Enabled)
             {
-                try { _window?.UpdateLiveStatus("Status: off, nothing is sent to the Stream Deck."); } catch { }
+                try { _window?.UpdateLiveStatus("Status: off, nothing is sent to the Stream Deck.", null); } catch { }
                 return;
             }
             try
@@ -85,7 +85,7 @@ public sealed class Mod : IMod
                 var payload = Capture();
                 Snapshot.Publish(runtime, payload);
                 if (_window is { IsOpen: true })
-                    _window.UpdateLiveStatus(FormatStatus(payload));
+                    _window.UpdateLiveStatus(FormatStatus(payload), _faults.Summary());
                 if (failed) ctx.Log("Timer recovered.");
                 failed = false;
             }
@@ -94,6 +94,7 @@ public sealed class Mod : IMod
                 if (!failed) ctx.Log($"Timer unavailable: {Faults.Describe(ex)}");
                 failed = true;
                 next = now + 5000;
+                try { _window?.UpdateLiveStatus("Status: no timers are sent.", $"Something went wrong. {Faults.Advice}"); } catch { }
             }
         };
         ctx.Log("OpenDeck timer ready.");

@@ -9,17 +9,9 @@ internal sealed class ModSettings
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public bool Enabled { get; set; } = true;
-    public int IntervalMs { get; set; } = 1000;
     public string SmoothingMode { get; set; } = "auto"; // "auto" | "selected"
 
     public bool UseAutoLongestWindow => !string.Equals(SmoothingMode, "selected", StringComparison.OrdinalIgnoreCase);
-
-    public int ClampedIntervalMs => IntervalMs switch
-    {
-        <= 1500 => 1000,
-        <= 2500 => 2000,
-        _ => 3000
-    };
 
     public static ModSettings Load(string path, Action<string> log)
     {
@@ -52,7 +44,6 @@ internal sealed class ModSettings
     public void ResetDefaults()
     {
         Enabled = true;
-        IntervalMs = 1000;
         SmoothingMode = "auto";
     }
 }

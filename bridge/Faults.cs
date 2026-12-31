@@ -23,8 +23,18 @@ internal sealed class Faults(Action<string> log)
     public void Event(string name, Action handle)
     {
         try { handle(); }
-        catch (Exception ex) { Failed("event " + name, $"Can't show banners for {name}: {Describe(ex)}"); }
+        catch (Exception ex) { Failed("banners for " + name, $"Can't show banners for {name}: {Describe(ex)}"); }
     }
+
+    /// <summary>For the mod's window: what doesn't work now, or null.</summary>
+    public string? Summary()
+    {
+        string[] failing;
+        lock (_gate) failing = [.. _failing.Order(StringComparer.Ordinal)];
+        return failing.Length == 0 ? null : $"Can't read: {string.Join(", ", failing)}. {Advice}";
+    }
+
+    public const string Advice = "The game may have been updated. Details are in MelvorModLoader.log.";
 
     private void Failed(string key, string line)
     {

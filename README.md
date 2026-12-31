@@ -66,9 +66,9 @@ For the save backups, set the game's launch options in Steam to the line it prin
 | Clear all banners and warnings | hold | press, or hold the strip |
 | Start Melvor when it is closed | hold | hold the strip |
 
-"Wheat+" means that wheat and at least one other crop are ready. Under **Farming priority** in the key's settings you choose which types of crops come first and which are ignored.
+"Wheat+" means that wheat and at least one other crop are ready. Under **Farming** in the key's settings you choose which types of crops come first and which are ignored, and see what grows in each.
 
-Timers over 12 hours away are left out of the normal list. That limit, the rows, warnings, banners and sounds are in the key's settings in OpenDeck. The mod has a few settings of its own in the game's **Mods** menu.
+Timers over 12 hours away are left out of the normal list. That limit, the rows, warnings, banners and sounds are in the key's settings in OpenDeck. The mod has a few settings of its own in the game's **Mods** menu. Its window also shows its version, and says when a game update has broken something.
 
 **The key says**
 - **Offline:** no timers known. If the game is open, the mod didn't start: see `MelvorModLoader.log` in the game's folder.
