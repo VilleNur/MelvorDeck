@@ -701,8 +701,8 @@ impl Config {
             ov_ranching: OverviewMode::from_setting(s, "ovRanching", "n4Ranching", OverviewMode::Auto),
             ov_money: OverviewMode::from_setting(s, "ovMoney", "n4Money", OverviewMode::Auto),
             alert_style: AlertStyle::from_settings(s),
-            crit_color: s["critColor"].as_str().and_then(valid_hex).unwrap_or_else(|| "#ff4d4d".into()),
-            attn_color: s["attnColor"].as_str().and_then(valid_hex).unwrap_or_else(|| "#ffa657".into()),
+            crit_color: s["critColor"].as_str().and_then(valid_hex).map(shared_colour).unwrap_or_else(|| "#ff5e68".into()),
+            attn_color: s["attnColor"].as_str().and_then(valid_hex).map(shared_colour).unwrap_or_else(|| "#ff983e".into()),
             alert_sound: s["alertSound"].as_str().unwrap_or("off").to_string(),
             sound_on_banner: b("soundOnBanner", false),
             alert_farming_ready: b("alertFarmingReady", true),
@@ -1020,15 +1020,29 @@ fn row_mark(row: &OverviewRow, x: i32, y: i32, height: i32) -> String {
     format!(r##"<rect x="{x}" y="{}" width="4" height="{height}" rx="2" fill="{}"/>"##, y - height / 2, row.color)
 }
 
+/// Until 0.20.1 the choices had slightly other colours than those of the other deck plugins.
+fn shared_colour(saved: String) -> String {
+    match saved.as_str() {
+        "#ff4d4d" => "#ff5e68",
+        "#ffa657" => "#ff983e",
+        "#ffb74d" | "#ffd54f" => "#ffbf56",
+        "#68ebc6" => "#6bdcca",
+        "#d2a8ff" => "#c2a2ff",
+        "#ffffff" => "#f4f7ff",
+        _ => return saved,
+    }
+    .into()
+}
+
 fn notice_palette(kind: &str) -> (&'static str, Glyph, bool) {
     match kind {
-        "test" => ("#68ebc6", Glyph::Star, true),
-        "pet" | "new_item" => ("#ffd54f", Glyph::Star, true),
-        "rare_drop" => ("#4ff0e0", Glyph::Star, true),
-        "slayer" | "mastery" | "done" => ("#7ee787", Glyph::Star, true),
-        "astro_max" => ("#d2a8ff", Glyph::Star, true),
-        "short" => ("#ffa657", Glyph::Alert, true),
-        _ => ("#ff5c5c", Glyph::Alert, false),
+        "test" => ("#6bdcca", Glyph::Star, true),
+        "pet" | "new_item" => ("#ffbf56", Glyph::Star, true),
+        "rare_drop" => ("#6bdcca", Glyph::Star, true),
+        "slayer" | "mastery" | "done" => ("#54e6a1", Glyph::Star, true),
+        "astro_max" => ("#c2a2ff", Glyph::Star, true),
+        "short" => ("#ff983e", Glyph::Alert, true),
+        _ => ("#ff5e68", Glyph::Alert, false),
     }
 }
 
@@ -1458,7 +1472,7 @@ fn ranching_attention_summary(ranch: &Value, cfg: &Config) -> Option<(String, St
 }
 
 /// The colour of a stop condition. Nothing else has it.
-const GOAL: &str = "#ff9ed2";
+const GOAL: &str = "#ff8fc7";
 
 fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, max_rows: usize) -> Vec<OverviewRow> {
     let mut pinned = Vec::new();
@@ -1494,7 +1508,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     label: name,
                     value: track.stock_compact(t, now, cfg),
                     value_wide: track.stock(t, now, cfg),
-                    color: (if warn { crit } else { "#ffcc72" }).into(),
+                    color: (if warn { crit } else { "#ffbf56" }).into(),
                     highlight: warn,
                     goal: false,
                 });
@@ -1521,7 +1535,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     label: name,
                     value: track.stock_compact(t, now, cfg),
                     value_wide: track.stock(t, now, cfg),
-                    color: (if warn { crit } else { "#ffcc72" }).into(),
+                    color: (if warn { crit } else { "#ffbf56" }).into(),
                     highlight: warn,
                     goal: false,
                 });
@@ -1548,7 +1562,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         label: "Astrology".into(),
                         value: "Maxed".into(),
                         value_wide: "Maxed".into(),
-                        color: "#68ebc6".into(),
+                        color: "#6bdcca".into(),
                         highlight: true,
                         goal: false,
                     });
@@ -1560,7 +1574,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         label: astro["Constellation"].as_str().filter(|s| !s.is_empty()).unwrap_or("Astro").to_string(),
                         value: track.eta_compact(t, now, cfg),
                         value_wide: track.eta(t, now, cfg),
-                        color: "#d2a8ff".into(),
+                        color: "#c2a2ff".into(),
                         highlight: false,
                         goal: false,
                     });
@@ -1572,7 +1586,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                         label: "Astrology".into(),
                         value: "Study".into(),
                         value_wide: "Studying".into(),
-                        color: "#d2a8ff".into(),
+                        color: "#c2a2ff".into(),
                         highlight: false,
                         goal: false,
                     });
@@ -1585,7 +1599,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     label: if skill.is_empty() { "Supply".into() } else { skill.to_string() },
                     value: "No drain".into(),
                     value_wide: "No drain".into(),
-                    color: "#ffcc72".into(),
+                    color: "#ffbf56".into(),
                     highlight: false,
                     goal: false,
                 });
@@ -1630,7 +1644,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: lbl,
                 value: if t > 0.0 { track.eta_compact(t, now, cfg) } else { "Done".into() },
                 value_wide: if t > 0.0 { track.eta(t, now, cfg) } else { "Done".into() },
-                color: "#68ebc6".into(),
+                color: "#6bdcca".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1649,7 +1663,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: "Level".into(),
                 value: val.into(),
                 value_wide: val.into(),
-                color: "#68ebc6".into(),
+                color: "#6bdcca".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1670,7 +1684,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: "Plots".into(),
                 value: format!("{n} empty"),
                 value_wide: format!("{n} empty"),
-                color: "#7ee787".into(),
+                color: "#54e6a1".into(),
                 highlight: true,
                 goal: false,
             });
@@ -1705,7 +1719,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: if crop.name.is_empty() { "Crop".into() } else { crop.name.clone() },
                 value: track.eta_compact(*t, now, cfg),
                 value_wide: track.eta(*t, now, cfg),
-                color: "#7ee787".into(),
+                color: "#54e6a1".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1718,7 +1732,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: "Farm".into(),
                 value: "Clear".into(),
                 value_wide: "All clear".into(),
-                color: "#7ee787".into(),
+                color: "#54e6a1".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1738,7 +1752,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: item.to_string(),
                 value: track.stock_compact(t, now, cfg),
                 value_wide: track.stock(t, now, cfg),
-                color: (if warn { crit } else { "#d2a8ff" }).into(),
+                color: (if warn { crit } else { "#c2a2ff" }).into(),
                 highlight: warn,
                 goal: false,
             });
@@ -1750,7 +1764,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: "Wine".into(),
                 value: "None".into(),
                 value_wide: "No usage".into(),
-                color: "#d2a8ff".into(),
+                color: "#c2a2ff".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1788,7 +1802,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     label: food.to_string(),
                     value: track.stock_compact(t, now, cfg),
                     value_wide: track.stock(t, now, cfg),
-                    color: (if warn { crit } else { "#79c0ff" }).into(),
+                    color: (if warn { crit } else { "#60bfff" }).into(),
                     highlight: warn,
                     goal: false,
                 });
@@ -1801,7 +1815,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: "Ranch".into(),
                 value: "OK".into(),
                 value_wide: "All good".into(),
-                color: "#79c0ff".into(),
+                color: "#60bfff".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1820,7 +1834,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: currency(data).into(),
                 value: track.stock_compact(t, now, cfg),
                 value_wide: track.stock(t, now, cfg),
-                color: (if warn { crit } else { "#f2cc60" }).into(),
+                color: (if warn { crit } else { "#ffbf56" }).into(),
                 highlight: warn,
                 goal: false,
             });
@@ -1833,7 +1847,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: format!("{} net", currency(data)),
                 value: r.clone(),
                 value_wide: r,
-                color: "#7ee787".into(),
+                color: "#54e6a1".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1845,7 +1859,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                 label: currency(data).into(),
                 value: "OK".into(),
                 value_wide: "No drain".into(),
-                color: "#7ee787".into(),
+                color: "#54e6a1".into(),
                 highlight: false,
                 goal: false,
             });
@@ -1863,7 +1877,7 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
             label: "Limit".into(),
             value: if full { "Full".into() } else { track.eta_compact(t, now, cfg) },
             value_wide: if full { "Full".into() } else { track.eta(t, now, cfg) },
-            color: (if full { "#ffa657" } else { "#99b3ce" }).into(),
+            color: (if full { "#ff983e" } else { "#99b3ce" }).into(),
             highlight: full,
             goal: false,
         });
@@ -2732,11 +2746,11 @@ mod tests {
                 _ => panic!("one row expected"),
             }
         };
-        assert_eq!(look(&data, json!({})), "Wheat|3h 39m|14h 51m|#ffcc72");
-        assert_eq!(look(&data, json!({"overviewMaxHours": 1})), "Wheat|3h 39m|14h 51m|#ffcc72");
+        assert_eq!(look(&data, json!({})), "Wheat|3h 39m|14h 51m|#ffbf56");
+        assert_eq!(look(&data, json!({"overviewMaxHours": 1})), "Wheat|3h 39m|14h 51m|#ffbf56");
         assert_eq!(look(&data, json!({"ovActive": "off"})), "Wheat|3h 39m||#e8f0fa");
         data["farming"]["ReadyCount"] = json!(2);
-        assert_eq!(look(&data, json!({})), "Farm|2 ready|3h 39m|#7ee787");
+        assert_eq!(look(&data, json!({})), "Farm|2 ready|3h 39m|#54e6a1");
     }
 
     #[test]
@@ -3499,5 +3513,19 @@ mod tests {
         let first = |s: Value| active_notices(&data, &HashSet::new(), &Config::from(&s))[0].title.clone();
         assert_eq!(first(json!({})), "NOT ENOUGH");
         assert_ne!(first(json!({"notifyStops": false})), "NOT ENOUGH");
+    }
+
+    #[test]
+    fn saved_colours_become_the_shared_ones() {
+        let of = |c: &str, a: &str| {
+            let cfg = Config::from(&json!({"critColor": c, "attnColor": a}));
+            (cfg.crit_color, cfg.attn_color)
+        };
+        assert_eq!(of("#ff4d4d", "#ffa657"), ("#ff5e68".into(), "#ff983e".into()));
+        assert_eq!(of("#ffb74d", "#ffd54f"), ("#ffbf56".into(), "#ffbf56".into()));
+        assert_eq!(of("#ffffff", "#68ebc6"), ("#f4f7ff".into(), "#6bdcca".into()));
+        assert_eq!(of("#ff5ccd", "#d2a8ff"), ("#ff5ccd".into(), "#c2a2ff".into()), "one of its own stays");
+        let cfg = Config::from(&json!({}));
+        assert_eq!((cfg.crit_color.as_str(), cfg.attn_color.as_str()), ("#ff5e68", "#ff983e"));
     }
 }

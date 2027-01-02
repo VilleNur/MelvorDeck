@@ -56,6 +56,7 @@
 | "STOPPED!" names the material (0.20) | The game only says "Lack of resources available.", also when the product doesn't fit in the bank. The mod looks at the costs of what was last made: nothing missing means no bank space. Made from the game's code |
 | Each connection to the game's events, and each kind of event log entry, fails on its own (0.20) | One that is gone after a game update would have taken all banners with it, also "STOPPED!" and "DONE!" |
 | The stop condition's time isn't shown while the game's tracker is paused | Offered and left out on 2027-01-02. The key says "Paused" |
+| The colours and option names of the other deck plugins (0.20.1) | Asked for, as in `opendeck-plugins`: Mint `#6bdcca`, Sky `#60bfff`, Lilac `#c2a2ff`, Amber `#ffbf56`, White `#f4f7ff`, and Timer's Green `#54e6a1` and Pink `#ff8fc7`. Red `#ff5e68` and Orange `#ff983e` are those of Weather's warnings: the old orange was too close to Amber. Coral and Magenta are this plugin's own. Saved old colours are read as the new ones (`shared_colour`, and the same list in the page). "Off", "Flash" and "colour" are the others' words. Their frame and font choices stay out, see 0.13 |
 | "Stopped" has no time limit, other banners an hour (0.16) | Nothing else on the key says that nothing is being done |
 | Problems are shown before news (0.16) | A new item hid that the activity had stopped |
 | A cleared supply warning counts for its skill only (0.16) | It kept the next skill's warning away for a minute |

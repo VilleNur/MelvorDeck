@@ -201,7 +201,7 @@
     <div class="row">
       <label for="rareDropMaxPct">Rare drops</label>
       <select data-num id="rareDropMaxPct">
-        <option value="0">Never</option>
+        <option value="0">Off</option>
         <option value="0.5">0.5% or rarer</option>
         <option value="1">1% or rarer</option>
         <option value="2">2% or rarer</option>
@@ -210,7 +210,7 @@
     </div>
     <div class="muted note">From Thieving and Fishing, also items you already have.</div>
     <hr class="sep" />
-    <label class="check"><input data-option type="checkbox" id="pulseNotices" checked /> Blink until tapped</label>
+    <label class="check"><input data-option type="checkbox" id="pulseNotices" checked /> Flash until tapped</label>
   </details>
 
   <details class="box">
@@ -244,36 +244,36 @@
       <label for="alertStyle">Show as</label>
       <select data-option id="alertStyle">
         <option value="solid_border">Solid border</option>
-        <option value="blink_border">Blinking border</option>
+        <option value="blink_border">Flashing border</option>
         <option value="takeover">Full key</option>
         <option value="off">Sound only</option>
       </select>
     </div>
     <div class="row">
-      <label for="critColor">Urgent color</label>
+      <label for="critColor">Urgent colour</label>
       <select data-option id="critColor">
-        <option value="#ff4d4d">Red</option>
+        <option value="#ff5e68">Red</option>
         <option value="#ff7b72">Coral</option>
         <option value="#ff5ccd">Magenta</option>
-        <option value="#ffb74d">Amber</option>
-        <option value="#ffffff">White</option>
+        <option value="#ffbf56">Amber</option>
+        <option value="#f4f7ff">White</option>
       </select>
     </div>
     <div class="row">
-      <label for="attnColor">Reminder color</label>
+      <label for="attnColor">Reminder colour</label>
       <select data-option id="attnColor">
-        <option value="#ffa657">Orange</option>
-        <option value="#ffd54f">Gold</option>
-        <option value="#68ebc6">Mint</option>
+        <option value="#ff983e">Orange</option>
+        <option value="#ffbf56">Amber</option>
+        <option value="#6bdcca">Mint</option>
         <option value="#60bfff">Sky</option>
-        <option value="#d2a8ff">Lilac</option>
+        <option value="#c2a2ff">Lilac</option>
       </select>
     </div>
     <div class="row">
       <label for="alertSound">Sound</label>
       <div class="inline">
         <select data-option id="alertSound">
-          <option value="off">None</option>
+          <option value="off">Off</option>
           <option value="chime">Chime</option>
           <option value="bell">Bell</option>
           <option value="ping">Ping</option>
@@ -360,6 +360,9 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent, info, actionIn
 
   // Put the settings into the page: at the start, and when they change elsewhere.
   function show() {
+    // The same colours as the other deck plugins' (0.20.1).
+    const shared = { "#ff4d4d": "#ff5e68", "#ffa657": "#ff983e", "#ffb74d": "#ffbf56", "#ffd54f": "#ffbf56", "#68ebc6": "#6bdcca", "#d2a8ff": "#c2a2ff", "#ffffff": "#f4f7ff" };
+    for (const k of ["critColor", "attnColor"]) if (settings[k] in shared) settings[k] = shared[settings[k]];
     for (const el of document.querySelectorAll("[data-option], [data-num]")) {
       const v = settings[el.id];
       if (el.type === "checkbox") el.checked = v ?? el.defaultChecked;
