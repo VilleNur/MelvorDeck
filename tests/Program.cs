@@ -114,6 +114,29 @@ Check(sold.Left(limitA, 0.01, 61_000).Seconds == null, "selling products starts 
 var halted = new Pace();
 var before = Follow(halted, limitA, 0, 60, s => s / 2);
 Check(Follow(halted, limitA, 61_000, 40, _ => 30) is ({ } waits, false) && Math.Abs(waits - before.Seconds!.Value) < 4, "without progress the time stands still");
+// The same with a time that the game's own numbers tell.
+(double? Seconds, bool Learning) Told(int seconds, Func<int, double> done, Func<int, double> ahead)
+{
+    var told = new Pace();
+    (double?, bool) left = (null, false);
+    for (int s = 0; s <= seconds; s++) left = told.Left(limitA, done(s) / 600, s * 1000, ahead(s));
+    return left;
+}
+Check(Told(0, _ => 0, _ => 1200) is (1200.0, false), "a calculated time is there at once");
+Check(Told(200, s => s / 2, s => 1250 - s) is (1050.0, false), "and stays when the steps nearly agree");
+Check(Told(60, s => s, s => 1200 - s) is (1140.0, false), "a minute of other steps is not enough against it");
+Check(Told(200, s => s, s => 1200 - s) is ({ } real, false) && Math.Abs(real - 400) < 3, "but steps that clearly differ win");
+Check(Told(5, s => s / 2, _ => double.NaN) is (null, true), "without a usable number the steps are measured");
+
+Check(Ahead.Actions(0, 1.0 / 600) == 600 && Ahead.Actions(599.0 / 600, 1.0 / 600) == 1, "actions for a number of things");
+Check(Ahead.Actions(0.5, 0.15) == 4, "a started action counts whole");
+Check(Ahead.Actions(0, 0) == null && Ahead.Actions(0, null) == null && Ahead.Actions(0, double.PositiveInfinity) == null && Ahead.Actions(0, -1) == null, "actions that bring nothing");
+Check(Ahead.Crafting(600, 1, 1, 0, 2, 0.5) == 1199.5, "600 in one step of 2 seconds each");
+Check(Ahead.Crafting(10, 2, 5, 0, 2, 1) == 93, "5 steps each, 3 of the first one done");
+Check(Ahead.Crafting(1, 3, 3, 1, 2, 0) == 4 && Ahead.Crafting(1, 2, 2, 0.5, 2, 0) == 3, "steps that take the next one with them");
+// 10 bottles each brew: 6 s to prepare, 1 s each bottle.
+Check(Ahead.Brewing(25, 10, 10, 6, 6, 1, 0) == 43, "three brews for 25 bottles");
+Check(Ahead.Brewing(4, 4, 10, 0, 6, 1, 0.5) == 3.5 && Ahead.Brewing(5, 4, 10, 0, 6, 1, 0) == 11, "the brew that is going on, and one more");
 var ended = new NoticeQueue();
 ended.Push("done", "DONE!", "Iron Bar", "", 1_000, replace: true);
 for (int i = 0; i < 9; i++) ended.Push("new_item", "NEW ITEM!", $"Item {i}", "", 9_000_000);

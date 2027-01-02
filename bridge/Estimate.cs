@@ -185,6 +185,9 @@ internal sealed class Pace
     private const long LearnMs = 60_000;
     private const long EnoughMs = 10_000;
     private const int EnoughSteps = 4;
+    // To be believed over a calculated time: chance, such as doubled products, makes fewer steps uneven.
+    private const long SureMs = 120_000;
+    private const int SureSteps = 20;
     private readonly List<(long At, double Progress)> _steps = [];
     private object? _of;
     private double _progress;
@@ -192,8 +195,9 @@ internal sealed class Pace
 
     /// <param name="of">What this is about. Another one starts over.</param>
     /// <param name="progress">0 at the start, 1 when complete.</param>
+    /// <param name="ahead">The seconds left by the game's own numbers, if those tell. Used from the start, unless the steps clearly differ.</param>
     /// <returns>The seconds left if they are known, and whether they may still become known.</returns>
-    public (double? Seconds, bool Learning) Left(object of, double progress, long nowMs)
+    public (double? Seconds, bool Learning) Left(object of, double progress, long nowMs, double? ahead = null)
     {
         if (!double.IsFinite(progress)) return (null, false);
         if (!ReferenceEquals(of, _of) || nowMs - _seen > GapMs || nowMs < _seen)
@@ -206,20 +210,57 @@ internal sealed class Pace
         if (progress < _progress) _steps.Clear(); // such as products sold
         else if (progress > _progress) _steps.Add((nowMs, progress));
         _progress = progress;
-        while (_steps.Count > EnoughSteps && nowMs - _steps[0].At > WindowMs) _steps.RemoveAt(0);
+        if (ahead is { } a && !double.IsFinite(a)) ahead = null;
+        int keep = ahead == null ? EnoughSteps : SureSteps;
+        while (_steps.Count > keep && nowMs - _steps[0].At > WindowMs) _steps.RemoveAt(0);
 
-        if (_steps.Count < EnoughSteps || _steps[^1].At - _steps[0].At < EnoughMs) return (null, nowMs - _since < LearnMs);
+        if (_steps.Count < keep || _steps[^1].At - _steps[0].At < (ahead == null ? EnoughMs : SureMs))
+            return (ahead, ahead == null && nowMs - _since < LearnMs);
         var (first, last) = (_steps[0], _steps[^1]);
         double took = (last.At - first.At) / 1000.0;
         // Between two steps the time goes on, but not past the next one.
         double since = Math.Min((nowMs - last.At) / 1000.0, took / (_steps.Count - 1));
-        return (Math.Max(0, (1 - last.Progress) * took / (last.Progress - first.Progress) - since), false);
+        double left = Math.Max(0, (1 - last.Progress) * took / (last.Progress - first.Progress) - since);
+        return (ahead is { } told && Math.Abs(left - told) <= Math.Max(30, told / 4) ? told : left, false);
     }
 
     public void Clear()
     {
         _of = null;
         _steps.Clear();
+    }
+}
+
+/// <summary>How long a number of actions takes, by the game's own numbers.</summary>
+internal static class Ahead
+{
+    /// <param name="progress">0 at the start, 1 when complete.</param>
+    /// <param name="gain">How much of that one action brings on average.</param>
+    /// <returns>The actions still needed, or null if they bring nothing.</returns>
+    public static double? Actions(double progress, double? gain) =>
+        gain is > 0 && double.IsFinite(gain.Value) && double.IsFinite(progress) ? Math.Max(1, Math.Ceiling((1 - progress) / gain.Value - 1e-6)) : null;
+
+    /// <param name="stepsLeft">Steps left of the action that is going on, each as long as the others.</param>
+    /// <param name="skip">The chance that a step takes the next one with it.</param>
+    /// <param name="elapsed">Seconds since the current step began.</param>
+    public static double Crafting(double actions, int stepsLeft, int steps, double skip, double stepSeconds, double elapsed) =>
+        Math.Max(0, (Rounds(stepsLeft, skip) + (actions - 1) * Rounds(steps, skip)) * stepSeconds - elapsed);
+
+    /// <summary>A brew is prepared once and then bottled one by one. Each bottle counts.</summary>
+    /// <param name="setupLeft">Seconds of preparing that the current brew had left when its stage began.</param>
+    public static double Brewing(double bottles, int bottlesLeft, int perBrew, double setupLeft, double setup, double bottleSeconds, double elapsed)
+    {
+        double brews = Math.Ceiling(Math.Max(0, bottles - bottlesLeft) / Math.Max(1, perBrew));
+        return Math.Max(0, setupLeft + brews * setup + bottles * bottleSeconds - elapsed);
+    }
+
+    // The last step never takes another one with it.
+    private static double Rounds(int steps, double skip)
+    {
+        skip = Math.Clamp(skip, 0, 1);
+        double before = 0, rounds = 1;
+        for (int i = 2; i <= steps; i++) (before, rounds) = (rounds, 1 + (1 - skip) * rounds + skip * before);
+        return rounds;
     }
 }
 

@@ -382,11 +382,6 @@ impl CountdownTrack {
             let lvl_tag = format!("{lvl_skill}:{target}");
             self.update_channel("level", &lvl_tag, num(r, "LevelSeconds"), at, now, false);
 
-            let limit = &data["limit"];
-            self.limit = limit["Name"].as_str().unwrap_or("").to_string();
-            self.limit_unsure = limit.is_object() && num(limit, "Seconds").is_none();
-            self.update_channel("limit", &format!("{skill}:{}", self.limit), num(limit, "Seconds"), at, now, false);
-
             if let Some(arr) = data["activeDrains"].as_array() {
                 let mut seen: HashSet<String> = HashSet::new();
                 for item in arr {
@@ -411,10 +406,15 @@ impl CountdownTrack {
         } else {
             self.anchors.remove("active");
             self.anchors.remove("level");
-            self.anchors.remove("limit");
-            self.limit_unsure = false;
             self.active_drains.clear();
         }
+
+        // Known before the use of materials is.
+        let limit = if matches!(r["State"].as_str(), Some("active" | "waiting")) { &data["limit"] } else { &Value::Null };
+        self.limit = limit["Name"].as_str().unwrap_or("").to_string();
+        self.limit_unsure = limit.is_object() && num(limit, "Seconds").is_none();
+        let limit_tag = format!("{}:{}", r["Skill"].as_str().unwrap_or(""), self.limit);
+        self.update_channel("limit", &limit_tag, num(limit, "Seconds"), at, now, false);
 
         let wine = &data["wine"];
         self.update_channel("wine", wine["Item"].as_str().unwrap_or(""), num(wine, "Seconds"), at, now, true);
@@ -1449,7 +1449,9 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
     // 0: Active supply (the material that runs out first, as everything stops then) / Astrology Max
     if cfg.ov_active != OverviewMode::Off {
         let is_pin = cfg.ov_active == OverviewMode::Pin;
-        if state == "active" {
+        // Nothing is learned any more when the game is closed.
+        let unsure = track.limit_unsure && !away(data);
+        if state == "active" || (state == "waiting" && (unsure || track.remaining("limit", now).is_some())) {
             let (potions, drains): (Vec<_>, Vec<_>) =
                 track.active_drains_list(data, now).into_iter().partition(|(name, _)| track.is_potion(name));
             for (name, t) in potions.into_iter().filter(|_| cfg.potions) {
@@ -1465,7 +1467,19 @@ fn overview_rows(data: &Value, track: &CountdownTrack, now: u64, cfg: &Config, m
                     highlight: warn,
                 });
             }
-            if let Some((name, t)) = drains.into_iter().next() {
+            if unsure {
+                // Not the time of the materials, which could be taken for this one.
+                push(OverviewRow {
+                    pinned: is_pin,
+                    pin_order: 0,
+                    sort_key: f64::MIN_POSITIVE,
+                    label: track.limit.clone(),
+                    value: "…".into(),
+                    value_wide: "…".into(),
+                    color: "#7ee787",
+                    highlight: false,
+                });
+            } else if let Some((name, t)) = drains.into_iter().next() {
                 let warn = track.runs_low(t, cfg);
                 push(OverviewRow {
                     pinned: is_pin,
@@ -2887,12 +2901,28 @@ mod tests {
         assert_eq!(look(limit("Bread", 900.0), at, at, false), is("Tea 3:20, Lvl 80 6:40, Dough 10:00", "Tea"));
         // The same level only once.
         assert_eq!(look(limit("Cooking 80", 410.0), at, at, false), is("Tea 3:20, Cooking 80 6:50", "Tea"));
-        // Not known yet: no warning about something that may not run out.
-        assert_eq!(look(json!({"Name": "Bread"}), at, at, false).1, "");
+        // Not known yet: no warning about something that may not run out, and no time that could be taken for the limit's.
+        assert_eq!(look(json!({"Name": "Bread"}), at, at, false), is("Bread …, Tea 3:20, Lvl 80 6:40", ""));
+        assert_eq!(look(json!({"Name": "Bread"}), at, at, true).0, "Tea 3:20, Lvl 80 6:40, Dough 10:00");
         // It was reached while the game was closed.
         assert_eq!(look(limit("Bread", 100.0), at, at + 3_600_000, true).0, "Bread Done");
         // Or something ran out before it.
         assert_eq!(look(limit("Bread", 900.0), at, at + 3_600_000, true).0, "Tea Out, Dough Out, Lvl 80 Done");
+    }
+
+    #[test]
+    fn a_limit_is_shown_before_the_materials_are_known() {
+        let shown = |limit: Value| {
+            let data = json!({"version": 1, "at": 10_000, "reading": {"State": "waiting", "Skill": "Smithing"}, "limit": limit});
+            let mut track = CountdownTrack::default();
+            track.ingest(&data, 10_000);
+            render_key(&build_scene(&data, &track, 10_000, &HashSet::new(), &Config::from(&json!({})), false, None))
+        };
+        let known = shown(json!({"Name": "Iron Bar", "Seconds": 420.0}));
+        assert!(known.contains("Iron Bar") && known.contains("7:00") && !known.contains("Learning"), "{known}");
+        let unsure = shown(json!({"Name": "Iron Bar"}));
+        assert!(unsure.contains("Iron Bar") && unsure.contains('…'), "{unsure}");
+        assert!(shown(Value::Null).contains("Learning"));
     }
 
     #[test]

@@ -2,8 +2,10 @@
 // Strictly read-only: observes game state and events, never modifies saves, inventory, or actions.
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Actions;
+using GamesByMalcs.Melvor2.Components.Actions.Conditions;
 using GamesByMalcs.Melvor2.Components.ActionUntilX;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
+using GamesByMalcs.Melvor2.Components.CraftingAction;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Inventories;
@@ -13,6 +15,7 @@ using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Components.Trackers;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core;
+using GamesByMalcs.Melvor2.Core.TickTimer;
 using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Data.Items;
 using GamesByMalcs.Melvor2.DataStructures;
@@ -21,9 +24,11 @@ using GamesByMalcs.Melvor2.Entities.Astrology;
 using GamesByMalcs.Melvor2.Entities.Bank;
 using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.Cooking;
+using GamesByMalcs.Melvor2.Entities.Cooking.Goals;
 using GamesByMalcs.Melvor2.Entities.Farming;
 using GamesByMalcs.Melvor2.Entities.Fishing;
 using GamesByMalcs.Melvor2.Entities.Herblore;
+using GamesByMalcs.Melvor2.Entities.Herblore.Goals;
 using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Thieving;
 using GamesByMalcs.Melvor2.EventLog;
@@ -361,8 +366,76 @@ public sealed class Mod : IMod
             Condition condition => (Product(action), condition.ProgressPercent),
             _ => (Product(action), ((IActiveGoal)limit).ProgressPercent),
         };
-        var (seconds, learning) = _pace.Left(limit, progress, nowMs);
+        double? ahead = null;
+        Part("the speed towards stop conditions", () => ahead = LimitAhead(action, limit, progress));
+        var (seconds, learning) = _pace.Left(limit, progress, nowMs, ahead);
         return seconds != null || learning ? new(_limitName, seconds) : null;
+    }
+
+    /// <summary>The seconds to the limit by the game's own numbers, known before anything is finished. Null when they don't tell.</summary>
+    private static double? LimitAhead(ActionComponent action, object limit, double progress)
+    {
+        (ICraftingActionStats Stats, double Doubling, double Success, double KeptOnFail, bool OtherRewards)? found = action switch
+        {
+            ArtisanActionComponent { CreatingRecipe: { } r } => (r.Stats, r.Stats.DoublingChance.Total.Value, 1, 0, r.CurrentRewardMode != null),
+            CookingActionComponent { CreatingRecipe: { } r } =>
+                (r.Stats, r.Stats.DoublingChance.Total.Value, r.Stats.SuccessChance.Value, r.Stats.PreservationChanceOnFail.Total.Value, false),
+            HerbloreActionComponent { CreatingRecipe: { } r } => (r.Stats, r.Stats.DoublingChance.Total.Value, 1, 0, false),
+            _ => null
+        };
+        if (found is not { } now) return null;
+        var stats = now.Stats;
+        double success = Math.Clamp(now.Success, 0, 1);
+
+        // On average, for each action.
+        double? Made(Item item) => now.OtherRewards ? null : success * (1 + Math.Clamp(now.Doubling, 0, 1))
+            * stats.Products?.Values.Where(p => p.Value.Item == item).Sum(p => p.Value.Quantity * Math.Clamp(p.Value.Chance, 0, 1));
+        double paid = (1 - Math.Clamp(stats.PreservationChance.Total.Value, 0, 1)) * (1 - (1 - success) * Math.Clamp(now.KeptOnFail, 0, 1));
+        double Used(Item item) => paid * stats.ItemCost.Values.Where(c => c.Value.Item == item).Sum(c => c.Value.Quantity);
+        double Paid(Currency currency) => paid * stats.CurrencyCost.Values.Where(c => c.Value.Currency == currency).Sum(c => c.Value.Quantity);
+
+        double? gain = limit switch
+        {
+            LevelCondition level => now.OtherRewards || stats.Experience.Component.Value != level.Component
+                ? null
+                : success * stats.Experience.XpToAdd.Value / level.Component.Table.GetXpForLevel(level.Level),
+            ItemOwnedCondition own => Made(own.Item) / ((double)own.Quantity - own.InitialQuantity),
+            MaxItemOwnedCondition rest => Used(rest.Item) / ((double)rest.InitialQuantity - rest.Quantity),
+            MaxCurrencyOwnedCondition rest => Paid(rest.Currency) / ((double)rest.InitialQuantity - rest.Quantity),
+            IActiveGoal goal => goal switch
+            {
+                ActiveCreateRecipeGoal { Goal.UseOutputQuantity: false } or ActiveCookRecipeGoal { Goal.UseOutputQuantity: false }
+                    or ActiveBrewPotionTimesGoal => success,
+                ActiveGainItemGoal made => Made(made.Goal.Item),
+                ActiveSpendItemGoal spent => Used(spent.Goal.Item),
+                ActiveSpendCurrencyGoal spent => Paid(spent.Goal.Currency),
+                _ => null
+            } / goal.MaxProgress,
+            _ => null
+        };
+        if (Ahead.Actions(progress, gain) is not { } actions) return null;
+
+        // The game rounds each wait to its ticks.
+        static double Seconds(double ms) => TickTimer.TicksToMS(TickTimer.MSToTicks(ms)) / 1000;
+        if (action.ActionTimer is not { } timer) return null;
+        double elapsed = TickTimer.TicksToMS(timer.WaitTicks - timer.TicksLeft) / 1000;
+        switch (action)
+        {
+            case ArtisanActionComponent { CreatingRecipe: { } r }:
+                return Ahead.Crafting(actions, r.Health.Current, r.Stats.Steps.Value, r.Stats.SkipStepChance.Total.Value, Seconds(stats.Interval.Value), elapsed);
+            case HerbloreActionComponent { CreatingRecipe: { } r }:
+                double prepare = Seconds(r.Stats.PreparingInterval.Value), heat = Seconds(r.Stats.HeatingInterval.Value), stir = Seconds(r.Stats.StirringInterval.Value);
+                double setupLeft = r.State switch
+                {
+                    HerbloreRecipeState.Bottling => 0,
+                    HerbloreRecipeState.Stirring => stir,
+                    HerbloreRecipeState.Heating => heat + stir,
+                    _ => prepare + heat + stir
+                };
+                return Ahead.Brewing(actions, r.BottlesRemaining, r.MaxBottledCount, setupLeft, prepare + heat + stir, Seconds(r.Stats.BottlingInterval.Value), elapsed);
+            default:
+                return Ahead.Crafting(actions, 1, 1, 0, Seconds(stats.Interval.Value), elapsed);
+        }
     }
 
     private static string Product(ActionComponent action) => action switch
