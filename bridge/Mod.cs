@@ -51,16 +51,13 @@ public sealed class Mod : IMod
     private readonly Missing<RanchingAnimal> _missing = new();
     private readonly Faults _faults;
     private Action<string> _log = _ => { };
-    private ThievingActionComponent? _hookedThieving;
-    private FishingActionComponent? _hookedFishing;
-    private SlayerTasksComponent? _hookedSlayer;
-    private BankInventoryComponent? _hookedBank;
-    private EquipmentComponent? _hookedEquipment;
-    private readonly List<ToolbeltComponent> _hookedToolbelts = [];
+    private readonly List<(string Name, Action Undo)> _hooks = [];
     private readonly Pace _pace = new();
     private object? _hookedLimit; // an IActiveGoal or a Condition
     private string _limitName = "";
     private string? _reached; // the name of a limit that was reached, until the activity has stopped
+    private object? _warned; // the limit that the materials were already said not to last for
+    private Made? _made; // what was being made at the last look
     private string? _lastAstroConstellation;
     private bool _lastAstroMaxed;
 
@@ -85,7 +82,7 @@ public sealed class Mod : IMod
             sendTestBanner: () =>
             {
                 long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                _notices.Push("test", "TEST ALERT!", "OpenDeck Connected", "MelvorDeck", nowMs);
+                _notices.Push("test", "TEST BANNER", "Connected", "MelvorDeck", nowMs);
                 next = 0;
             },
             onChanged: () => next = 0);
@@ -144,85 +141,96 @@ public sealed class Mod : IMod
 
         UnhookAll();
         _hookedGame = game;
-        game.EventLog.EntryAdded += OnEventLogEntryAdded;
-        game.EventLog.EntryMoved += OnEventLogEntryMoved;
-
-        _hookedThieving = game.Entities.GetAllObjects().OfType<ThievingEntity>().FirstOrDefault()?.Action;
-        if (_hookedThieving != null)
-            _hookedThieving.ThievingActionPerformed += OnThievingActionPerformed;
-
-        _hookedFishing = game.Entities.GetAllObjects().OfType<FishingEntity>().FirstOrDefault()?.Action;
-        if (_hookedFishing != null)
-            _hookedFishing.SpecialItemFished += OnSpecialItemFished;
-
-        _hookedSlayer = game.Entities.GetAllObjects().OfType<CombatEntity>().FirstOrDefault()?.SlayerTasks;
-        if (_hookedSlayer != null)
-            _hookedSlayer.TaskCompleted += OnSlayerTaskCompleted;
-
-        // Only for taking a new item's banner away: a tap does it too, so the rest goes on without them.
-        Part("handled items", () => HookItems(game));
+        // Each on its own: what a game update takes away costs only its own banners.
+        Hook("event log entries", game, HookEventLog);
+        Hook("Thieving events", game, HookThieving);
+        Hook("Fishing events", game, HookFishing);
+        Hook("Slayer task events", game, HookSlayer);
+        // Only for taking a new item's banner away: a tap does it too.
+        Hook("bank events", game, HookBank);
+        Hook("equipment events", game, HookEquipment);
+        Hook("toolbelt events", game, HookToolbelts);
     }
 
-    private void HookItems(Game game)
+    /// <param name="hook">Connects to the game, and returns how to undo that.</param>
+    private void Hook(string name, Game game, Func<Game, Action?> hook) => Part(name, () =>
     {
-        _hookedBank = game.Entities.GetAllObjects().OfType<BankEntity>().FirstOrDefault()?.Inventory;
-        if (_hookedBank != null)
+        if (hook(game) is { } undo) _hooks.Add((name, undo));
+    });
+
+    private static T? Find<T>(Game game) where T : class => game.Entities.GetAllObjects().OfType<T>().FirstOrDefault();
+
+    private Action? HookEventLog(Game game)
+    {
+        var log = game.EventLog;
+        log.EntryAdded += OnEventLogEntryAdded;
+        log.EntryMoved += OnEventLogEntryMoved;
+        return () =>
         {
-            _hookedBank.ItemStackSelected += OnItemSelected;
-            _hookedBank.StacksChanged += OnBankChanged;
-        }
-        _hookedEquipment = game.Entities.GetAllObjects().OfType<CombatEntity>().FirstOrDefault()?.Equipment;
-        if (_hookedEquipment != null) _hookedEquipment.ItemEquipped += OnItemEquipped;
-        foreach (var belt in game.Entities.GetAllObjects().OfType<IToolbeltEntity>().Select(e => e.Toolbelt).Where(b => b != null).Distinct())
-        {
-            belt.ItemEquipped += OnToolEquipped;
-            _hookedToolbelts.Add(belt);
-        }
+            log.EntryAdded -= OnEventLogEntryAdded;
+            log.EntryMoved -= OnEventLogEntryMoved;
+        };
     }
 
-    private void UnhookItems()
+    private Action? HookThieving(Game game)
     {
-        if (_hookedBank != null)
+        if (Find<ThievingEntity>(game)?.Action is not { } thieving) return null;
+        thieving.ThievingActionPerformed += OnThievingActionPerformed;
+        return () => thieving.ThievingActionPerformed -= OnThievingActionPerformed;
+    }
+
+    private Action? HookFishing(Game game)
+    {
+        if (Find<FishingEntity>(game)?.Action is not { } fishing) return null;
+        fishing.SpecialItemFished += OnSpecialItemFished;
+        return () => fishing.SpecialItemFished -= OnSpecialItemFished;
+    }
+
+    private Action? HookSlayer(Game game)
+    {
+        if (Find<CombatEntity>(game)?.SlayerTasks is not { } slayer) return null;
+        slayer.TaskCompleted += OnSlayerTaskCompleted;
+        return () => slayer.TaskCompleted -= OnSlayerTaskCompleted;
+    }
+
+    private Action? HookBank(Game game)
+    {
+        if (Find<BankEntity>(game)?.Inventory is not { } bank) return null;
+        bank.ItemStackSelected += OnItemSelected;
+        bank.StacksChanged += OnBankChanged;
+        return () =>
         {
-            _hookedBank.ItemStackSelected -= OnItemSelected;
-            _hookedBank.StacksChanged -= OnBankChanged;
-            _hookedBank = null;
-        }
-        if (_hookedEquipment != null)
+            bank.ItemStackSelected -= OnItemSelected;
+            bank.StacksChanged -= OnBankChanged;
+        };
+    }
+
+    private Action? HookEquipment(Game game)
+    {
+        if (Find<CombatEntity>(game)?.Equipment is not { } equipment) return null;
+        equipment.ItemEquipped += OnItemEquipped;
+        return () => equipment.ItemEquipped -= OnItemEquipped;
+    }
+
+    private Action? HookToolbelts(Game game)
+    {
+        var belts = game.Entities.GetAllObjects().OfType<IToolbeltEntity>().Select(e => e.Toolbelt).Where(b => b != null).Distinct().ToList();
+        foreach (var belt in belts) belt.ItemEquipped += OnToolEquipped;
+        return () =>
         {
-            _hookedEquipment.ItemEquipped -= OnItemEquipped;
-            _hookedEquipment = null;
-        }
-        foreach (var belt in _hookedToolbelts) belt.ItemEquipped -= OnToolEquipped;
-        _hookedToolbelts.Clear();
+            foreach (var belt in belts) belt.ItemEquipped -= OnToolEquipped;
+        };
     }
 
     private void UnhookAll()
     {
-        if (_hookedGame != null)
-        {
-            _hookedGame.EventLog.EntryAdded -= OnEventLogEntryAdded;
-            _hookedGame.EventLog.EntryMoved -= OnEventLogEntryMoved;
-            _hookedGame = null;
-        }
-        if (_hookedThieving != null)
-        {
-            _hookedThieving.ThievingActionPerformed -= OnThievingActionPerformed;
-            _hookedThieving = null;
-        }
-        if (_hookedFishing != null)
-        {
-            _hookedFishing.SpecialItemFished -= OnSpecialItemFished;
-            _hookedFishing = null;
-        }
-        if (_hookedSlayer != null)
-        {
-            _hookedSlayer.TaskCompleted -= OnSlayerTaskCompleted;
-            _hookedSlayer = null;
-        }
-        Part("handled items", UnhookItems);
+        foreach (var (name, undo) in _hooks) Part(name, undo);
+        _hooks.Clear();
+        _hookedGame = null;
         Part("stop conditions", () => HookLimit(null));
         _reached = null;
+        _warned = null;
+        _made = null;
         _pace.Clear();
         _potions = (null, []);
         _income.Clear();
@@ -240,50 +248,48 @@ public sealed class Mod : IMod
     }
 
     // The game calls the On… methods in the middle of its own work. They only pass on to the one below, see Faults.
-    private void OnEventLogEntryAdded(object? sender, ItemAddedEventArgs<IEventLogEntry> e) => _faults.Event("the event log", () => EntryAdded(e));
-
-    private void EntryAdded(ItemAddedEventArgs<IEventLogEntry> e)
+    // Each kind of entry on its own, as the game may drop or rename one of them.
+    private void OnEventLogEntryAdded(object? sender, ItemAddedEventArgs<IEventLogEntry> e)
     {
-        if (!IsLiveGameplay()) return;
-        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        switch (e.Item)
-        {
-            case NewItemFoundEventLogEntry newItem:
-            {
-                string madeWith = "";
-                Part("which items you make", () => madeWith = MadeWith(newItem.Item));
-                _notices.Push("new_item", "NEW ITEM!", newItem.Item.DisplayName.GetPluralText(1), madeWith, nowMs);
-                break;
-            }
-            case PetFoundEventLogEntry pet:
-            {
-                string desc = pet.GetPlainDescription().Trim();
-                string detail = ExtractPetName(desc);
-                _notices.Push("pet", "PET FOUND!", detail, "", nowMs);
-                break;
-            }
-            case BankFullItemEventLogEntry:
-                PushBankFull(nowMs, cooldownMs: 30_000);
-                break;
-            case ActionStoppedWithReasonEventLogEntry stopped:
-            {
-                string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
-                string reason = stopped.GetPlainDescription().Trim();
-                _notices.Push("stopped", "STOPPED!", string.IsNullOrEmpty(reason) ? skill : reason, skill, nowMs, replace: true);
-                break;
-            }
-            case RanchingFailedToAutoBuyAnimal failed:
-                PushRebuyFail(failed, nowMs, cooldownMs: 30_000);
-                break;
-            case MasteryGuildRankUpEventLogEntry rankUp:
-            {
-                string desc = rankUp.GetPlainDescription().Trim();
-                string detail = desc.Replace(" achieved.", "", StringComparison.OrdinalIgnoreCase).Trim();
-                if (string.IsNullOrEmpty(detail)) detail = "New Rank";
-                _notices.Push("mastery", "MASTERY UP!", detail, "Mastery", nowMs);
-                break;
-            }
-        }
+        _faults.Event("new items", () => NewItem(e.Item));
+        _faults.Event("pets", () => PetFound(e.Item));
+        _faults.Event("a full bank", () => BankFull(e.Item, cooldownMs: 30_000));
+        _faults.Event("stopped activities", () => Stopped(e.Item));
+        _faults.Event("animals that can't be bought", () => RebuyFailed(e.Item, cooldownMs: 30_000));
+        _faults.Event("mastery ranks", () => RankUp(e.Item));
+    }
+
+    private static long NowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    private void NewItem(IEventLogEntry entry)
+    {
+        if (!IsLiveGameplay() || entry is not NewItemFoundEventLogEntry found) return;
+        string madeWith = "";
+        Part("which items you make", () => madeWith = MadeWith(found.Item));
+        _notices.Push("new_item", "NEW ITEM!", found.Item.DisplayName.GetPluralText(1), madeWith, NowMs);
+    }
+
+    private void PetFound(IEventLogEntry entry)
+    {
+        if (!IsLiveGameplay() || entry is not PetFoundEventLogEntry pet) return;
+        _notices.Push("pet", "PET FOUND!", ExtractPetName(pet.GetPlainDescription().Trim()), "", NowMs);
+    }
+
+    private void Stopped(IEventLogEntry entry)
+    {
+        if (!IsLiveGameplay() || entry is not ActionStoppedWithReasonEventLogEntry stopped) return;
+        string skill = stopped.EventTitle.Replace(" Stopped", "").Trim();
+        string? lacking = null;
+        Part("what ran out", () => lacking = Lacking(skill));
+        string reason = StopReason.Short(stopped.GetPlainDescription().Trim(), lacking);
+        _notices.Push("stopped", "STOPPED!", reason == "" ? skill : reason, skill, NowMs, replace: true);
+    }
+
+    private void RankUp(IEventLogEntry entry)
+    {
+        if (!IsLiveGameplay() || entry is not MasteryGuildRankUpEventLogEntry rankUp) return;
+        string detail = rankUp.GetPlainDescription().Trim().Replace(" achieved.", "", StringComparison.OrdinalIgnoreCase).Trim();
+        _notices.Push("mastery", "MASTERY UP!", detail == "" ? "New Rank" : detail, "Mastery", NowMs);
     }
 
     private string MadeWith(Item item) => Making.By(
@@ -292,22 +298,22 @@ public sealed class Mod : IMod
 
     // The game adds a repeat to the entry it has already logged (for 60 hours when an item is lost to a
     // full bank, for an hour when an animal can't be bought) and moves that entry to the top.
-    private void OnEventLogEntryMoved(object? sender, ItemMovedEventArgs<IEventLogEntry> e) => _faults.Event("repeated events", () => EntryMoved(e));
-
-    private void EntryMoved(ItemMovedEventArgs<IEventLogEntry> e)
+    private void OnEventLogEntryMoved(object? sender, ItemMovedEventArgs<IEventLogEntry> e)
     {
-        if (!IsLiveGameplay()) return;
-        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (e.Item is BankFullItemEventLogEntry) PushBankFull(nowMs, RepeatCooldownMs);
-        else if (e.Item is RanchingFailedToAutoBuyAnimal failed) PushRebuyFail(failed, nowMs, RepeatCooldownMs);
+        _faults.Event("a full bank", () => BankFull(e.Item, RepeatCooldownMs));
+        _faults.Event("animals that can't be bought", () => RebuyFailed(e.Item, RepeatCooldownMs));
     }
 
-    private void PushBankFull(long nowMs, long cooldownMs) =>
-        _notices.Push("bank_full", "BANK FULL!", "Items lost", "Bank", nowMs, cooldownMs, replace: true);
-
-    private void PushRebuyFail(RanchingFailedToAutoBuyAnimal failed, long nowMs, long cooldownMs)
+    private void BankFull(IEventLogEntry entry, long cooldownMs)
     {
-        _notices.Push("rebuy_fail", "REBUY FAIL!", "Can't afford", "Ranching", nowMs, cooldownMs, replace: true);
+        if (!IsLiveGameplay() || entry is not BankFullItemEventLogEntry) return;
+        _notices.Push("bank_full", "BANK FULL!", "Items lost", "Bank", NowMs, cooldownMs, replace: true);
+    }
+
+    private void RebuyFailed(IEventLogEntry entry, long cooldownMs)
+    {
+        if (!IsLiveGameplay() || entry is not RanchingFailedToAutoBuyAnimal failed) return;
+        _notices.Push("rebuy_fail", "REBUY FAIL!", "Can't afford", "Ranching", NowMs, cooldownMs, replace: true);
         // The game combines the entries of the same animal.
         if (failed.CombineKey is RanchingAnimal animal && _hookedGame is { } game && Passive<RanchingPassiveComponent>(game) is { } ranching)
             _missing.Add(animal, ranching.GetActiveAnimalCount(animal));
@@ -356,7 +362,12 @@ public sealed class Mod : IMod
         var until = action?.Entity.Components.Values.OfType<ActionUntilXComponent>().FirstOrDefault();
         object? limit = (object?)until?.StopGoal ?? until?.StopCondition;
         HookLimit(limit);
-        if (action == null || limit == null) return null;
+        Part("recipes", () => _made = action != null && Recipe(action) is { } recipe ? new Made(action, recipe.Stats) : null);
+        if (action == null || limit == null)
+        {
+            _notices.Clear("short");
+            return null;
+        }
 
         (_limitName, double progress) = limit switch
         {
@@ -366,33 +377,76 @@ public sealed class Mod : IMod
             Condition condition => (Product(action), condition.ProgressPercent),
             _ => (Product(action), ((IActiveGoal)limit).ProgressPercent),
         };
-        double? ahead = null;
-        Part("the speed towards stop conditions", () => ahead = LimitAhead(action, limit, progress));
+        double? actions = null, ahead = null;
+        Part("the speed towards stop conditions", () =>
+        {
+            actions = ActionsLeft(action, limit, progress);
+            if (actions is { } n) ahead = SecondsFor(action, n);
+        });
+        Part("materials for stop conditions", () => CheckMaterials(action, limit, progress < 1 ? actions : null, nowMs));
         var (seconds, learning) = _pace.Left(limit, progress, nowMs, ahead);
         return seconds != null || learning ? new(_limitName, seconds) : null;
     }
 
-    /// <summary>The seconds to the limit by the game's own numbers, known before anything is finished. Null when they don't tell.</summary>
-    private static double? LimitAhead(ActionComponent action, object limit, double progress)
+    // A class, so that the mod still loads if the game no longer has one of these.
+    private sealed record Made(ActionComponent Action, ICraftingActionStats Stats);
+
+    /// <summary>The recipe that is being made, and what chance does to it.</summary>
+    private readonly record struct Craft(ICraftingActionStats Stats, double Doubling = 0, double Success = 1, double KeptOnFail = 0, bool OtherRewards = false)
     {
-        (ICraftingActionStats Stats, double Doubling, double Success, double KeptOnFail, bool OtherRewards)? found = action switch
+        /// <summary>How much of its cost an action takes on average.</summary>
+        public double Paid => (1 - Math.Clamp(Stats.PreservationChance.Total.Value, 0, 1)) * (1 - (1 - Success) * Math.Clamp(KeptOnFail, 0, 1));
+    }
+
+    private static Craft? Recipe(ActionComponent action) => action switch
+    {
+        ArtisanActionComponent { CreatingRecipe: { } r } => new(r.Stats, r.Stats.DoublingChance.Total.Value, OtherRewards: r.CurrentRewardMode != null),
+        CookingActionComponent { CreatingRecipe: { } r } =>
+            new(r.Stats, r.Stats.DoublingChance.Total.Value, Math.Clamp(r.Stats.SuccessChance.Value, 0, 1), r.Stats.PreservationChanceOnFail.Total.Value),
+        HerbloreActionComponent { CreatingRecipe: { } r } => new(r.Stats, r.Stats.DoublingChance.Total.Value),
+        _ => null
+    };
+
+    /// <summary>What an action costs, and how much of that there is.</summary>
+    private static IEnumerable<Need> Costs(ActionComponent action, ICraftingActionStats stats) =>
+        stats.ItemCost.Values.GroupBy(c => c.Value.Item)
+            .Select(c => new Need(c.Key.DisplayName.GetPluralText(1), action.Inventory.GetQuantity(c.Key), c.Sum(x => (double)x.Value.Quantity), c.Key))
+            .Concat(stats.CurrencyCost.Values.GroupBy(c => c.Value.Currency)
+                .Select(c => new Need(c.Key.DisplayName.Text, action.Wallet.GetQuantity(c.Key), c.Sum(x => (double)x.Value.Quantity), c.Key)));
+
+    /// <summary>What there wasn't enough of for another one. Empty: of nothing, null: not known.</summary>
+    private string? Lacking(string skill) =>
+        _made is { } made && made.Action.Entity.DisplayName.Text == skill ? Costs(made.Action, made.Stats).FirstOrDefault(n => n.Stock < n.Each)?.Name ?? "" : null;
+
+    /// <summary>Say it once for each stop condition when the materials run out before it. The game takes them at the end of an action.</summary>
+    private void CheckMaterials(ActionComponent action, object limit, double? actions, long nowMs)
+    {
+        // Told to stop at a certain amount left: that one isn't short.
+        object? kept = limit switch { MaxItemOwnedCondition rest => rest.Item, MaxCurrencyOwnedCondition rest => rest.Currency, _ => null };
+        bool warned = ReferenceEquals(limit, _warned);
+        var lacks = actions is { } n && Recipe(action) is { } craft
+            ? Ahead.Lacks(Costs(action, craft.Stats).Where(c => !ReferenceEquals(c.Of, kept)), n, craft.Paid, chance: craft.Paid < 1 || craft.Doubling > 0 || craft.Success < 1, warned)
+            : null;
+        if (lacks == null) _notices.Clear("short");
+        else if (!warned && IsLiveGameplay())
         {
-            ArtisanActionComponent { CreatingRecipe: { } r } => (r.Stats, r.Stats.DoublingChance.Total.Value, 1, 0, r.CurrentRewardMode != null),
-            CookingActionComponent { CreatingRecipe: { } r } =>
-                (r.Stats, r.Stats.DoublingChance.Total.Value, r.Stats.SuccessChance.Value, r.Stats.PreservationChanceOnFail.Total.Value, false),
-            HerbloreActionComponent { CreatingRecipe: { } r } => (r.Stats, r.Stats.DoublingChance.Total.Value, 1, 0, false),
-            _ => null
-        };
-        if (found is not { } now) return null;
+            _warned = limit;
+            _notices.Push("short", "NOT ENOUGH", lacks, "", nowMs, replace: true);
+        }
+    }
+
+    /// <summary>How many actions the limit still takes by the game's own numbers, known before anything is finished. Null when they don't tell.</summary>
+    private static double? ActionsLeft(ActionComponent action, object limit, double progress)
+    {
+        if (Recipe(action) is not { } now) return null;
         var stats = now.Stats;
-        double success = Math.Clamp(now.Success, 0, 1);
+        double success = now.Success;
 
         // On average, for each action.
         double? Made(Item item) => now.OtherRewards ? null : success * (1 + Math.Clamp(now.Doubling, 0, 1))
             * stats.Products?.Values.Where(p => p.Value.Item == item).Sum(p => p.Value.Quantity * Math.Clamp(p.Value.Chance, 0, 1));
-        double paid = (1 - Math.Clamp(stats.PreservationChance.Total.Value, 0, 1)) * (1 - (1 - success) * Math.Clamp(now.KeptOnFail, 0, 1));
-        double Used(Item item) => paid * stats.ItemCost.Values.Where(c => c.Value.Item == item).Sum(c => c.Value.Quantity);
-        double Paid(Currency currency) => paid * stats.CurrencyCost.Values.Where(c => c.Value.Currency == currency).Sum(c => c.Value.Quantity);
+        double Used(Item item) => now.Paid * stats.ItemCost.Values.Where(c => c.Value.Item == item).Sum(c => c.Value.Quantity);
+        double Paid(Currency currency) => now.Paid * stats.CurrencyCost.Values.Where(c => c.Value.Currency == currency).Sum(c => c.Value.Quantity);
 
         double? gain = limit switch
         {
@@ -413,11 +467,14 @@ public sealed class Mod : IMod
             } / goal.MaxProgress,
             _ => null
         };
-        if (Ahead.Actions(progress, gain) is not { } actions) return null;
+        return Ahead.Actions(progress, gain);
+    }
 
+    private static double? SecondsFor(ActionComponent action, double actions)
+    {
         // The game rounds each wait to its ticks.
         static double Seconds(double ms) => TickTimer.TicksToMS(TickTimer.MSToTicks(ms)) / 1000;
-        if (action.ActionTimer is not { } timer) return null;
+        if (action.ActionTimer is not { } timer || Recipe(action) is not { Stats: var stats }) return null;
         double elapsed = TickTimer.TicksToMS(timer.WaitTicks - timer.TicksLeft) / 1000;
         switch (action)
         {

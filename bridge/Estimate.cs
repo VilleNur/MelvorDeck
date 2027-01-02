@@ -231,6 +231,25 @@ internal sealed class Pace
     }
 }
 
+/// <param name="Each">What one action costs.</param>
+/// <param name="Of">The item or currency itself.</param>
+internal record Need(string Name, double Stock, double Each, object? Of = null);
+
+/// <summary>The game's reason for stopping, short enough for a key.</summary>
+internal static class StopReason
+{
+    /// <param name="lacking">What there wasn't enough of. Empty: of nothing, null: not known.</param>
+    public static string Short(string told, string? lacking)
+    {
+        if (!string.IsNullOrEmpty(lacking)) return $"Out of {lacking}";
+        // The game says the same when the product doesn't fit in the bank.
+        if (told.StartsWith("Lack of resources", StringComparison.OrdinalIgnoreCase)) return lacking == null ? "Lack of resources" : "No bank space";
+        const string before = " due to no ", after = " left in Bank";
+        int from = told.IndexOf(before, StringComparison.Ordinal), to = told.IndexOf(after, StringComparison.Ordinal);
+        return from >= 0 && to > from + before.Length ? $"Out of {told[(from + before.Length)..to].Trim()}" : told;
+    }
+}
+
 /// <summary>How long a number of actions takes, by the game's own numbers.</summary>
 internal static class Ahead
 {
@@ -239,6 +258,14 @@ internal static class Ahead
     /// <returns>The actions still needed, or null if they bring nothing.</returns>
     public static double? Actions(double progress, double? gain) =>
         gain is > 0 && double.IsFinite(gain.Value) && double.IsFinite(progress) ? Math.Max(1, Math.Ceiling((1 - progress) / gain.Value - 1e-6)) : null;
+
+    /// <param name="paid">The part of the cost that an action takes on average.</param>
+    /// <param name="chance">Luck decides too, so a small lack says nothing yet.</param>
+    /// <param name="warned">It was said already: that stays until there really is enough.</param>
+    /// <returns>The name of what runs out first, if that is before all the actions are done.</returns>
+    public static string? Lacks(IEnumerable<Need> needs, double actions, double paid, bool chance, bool warned) =>
+        needs.Where(n => n.Each > 0 && n.Each * paid * actions > n.Stock * (chance && !warned ? 1.05 : 1) + 1e-6)
+            .MinBy(n => n.Stock / n.Each)?.Name;
 
     /// <param name="stepsLeft">Steps left of the action that is going on, each as long as the others.</param>
     /// <param name="skip">The chance that a step takes the next one with it.</param>
@@ -472,7 +499,7 @@ internal sealed class NoticeQueue
     private const int MaxNotices = 6;
     private const string Stopped = "stopped";
     private const string Done = "done";
-    private static readonly string[] Problems = [Stopped, Done, "bank_full", "rebuy_fail"];
+    private static readonly string[] Problems = [Stopped, Done, "bank_full", "rebuy_fail", "short"];
     private readonly object _gate = new();
     private readonly List<NoticeReading> _items = new();
     private readonly Dictionary<string, long> _recentNewItems = new(StringComparer.OrdinalIgnoreCase);

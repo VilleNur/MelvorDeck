@@ -137,6 +137,20 @@ Check(Ahead.Crafting(1, 3, 3, 1, 2, 0) == 4 && Ahead.Crafting(1, 2, 2, 0.5, 2, 0
 // 10 bottles each brew: 6 s to prepare, 1 s each bottle.
 Check(Ahead.Brewing(25, 10, 10, 6, 6, 1, 0) == 43, "three brews for 25 bottles");
 Check(Ahead.Brewing(4, 4, 10, 0, 6, 1, 0.5) == 3.5 && Ahead.Brewing(5, 4, 10, 0, 6, 1, 0) == 11, "the brew that is going on, and one more");
+
+// Whether the materials last until the limit. 600 bars of 1 ore and 2 coal each.
+string? Lacks(double ore, double coal, double actions = 600, double paid = 1, bool chance = false, bool warned = false) =>
+    Ahead.Lacks([new("Iron Ore", ore, 1), new("Coal", coal, 2), new("Free", 0, 0)], actions, paid, chance, warned);
+Check(Lacks(600, 1200) == null && Lacks(599, 1200) == "Iron Ore" && Lacks(600, 1199) == "Coal", "exactly enough is enough, one less isn't");
+Check(Lacks(300, 400) == "Coal", "the one that runs out first is named");
+Check(Lacks(480, 960, paid: 0.8, chance: true) == null && Lacks(470, 960, paid: 0.8, chance: true) == null && Lacks(440, 960, paid: 0.8, chance: true) == "Iron Ore", "with luck in it only a clear lack counts");
+Check(Lacks(470, 960, paid: 0.8, chance: true, warned: true) == "Iron Ore" && Lacks(480, 960, paid: 0.8, chance: true, warned: true) == null, "once said, it stays until there is enough");
+
+Check(StopReason.Short("Lack of resources available.", "Iron Ore") == "Out of Iron Ore", "what ran out is named");
+Check(StopReason.Short("Lack of resources available.", "") == "No bank space" && StopReason.Short("Lack of resources available.", null) == "Lack of resources", "no room in the bank, and not known");
+Check(StopReason.Short("Hunting stopped due to no Snares left in Bank.", null) == "Out of Snares", "a hunting trap is named");
+Check(StopReason.Short("Something new.", null) == "Something new." && StopReason.Short("", null) == "", "an unknown reason is shown as it is");
+
 var ended = new NoticeQueue();
 ended.Push("done", "DONE!", "Iron Bar", "", 1_000, replace: true);
 for (int i = 0; i < 9; i++) ended.Push("new_item", "NEW ITEM!", $"Item {i}", "", 9_000_000);

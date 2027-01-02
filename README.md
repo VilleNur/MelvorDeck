@@ -11,10 +11,10 @@
 ## What it shows
 
 - **Timers:** supplies of the current activity, crops you harvest by hand, wine, ranch food and ranch money. Optional: next level, potions, unplanted plots, petting and enclosure repairs.
-- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Banners about problems go away by themselves when the problem is solved in the game, and an item's banner when you click, equip or drag the item. If you set a stop condition in the game, the key shows the time until that when it comes before the materials run out, and "DONE!" when it is reached. New items can be limited to the ones you find, without those you cook, smith or craft. Sounds are optional. These come only while the game is open.
+- **Warnings** with a red border when something is about to run out, and **banners** for new pets, new items, a full bank and similar. Banners about problems go away by themselves when the problem is solved in the game, and an item's banner when you click, equip or drag the item. If you set a stop condition in the game, the key shows the time until that, with a small flag, when it comes before the materials run out, and "DONE!" when it is reached. "NOT ENOUGH" says right at the start that a material won't last that long. New items can be limited to the ones you find, without those you cook, smith or craft. Sounds are optional. These come only while the game is open.
 - **Limit:** when the game stops making progress because it has been closed too long.
 
-Times are estimates from your recent use, so luck or a change of activity moves them.
+Times are estimates from your recent use, and for stop conditions from the game's own numbers, so luck or a change of activity moves them.
 
 ## What is included
 
@@ -40,7 +40,7 @@ You need the native Linux version of Melvor Idle 2 from Steam (tested with 0.11.
 2. Download the mod and the plugin from [Releases](https://github.com/VilleNur/MelvorDeck/releases/latest).
 3. Close the game. Extract the loader's zip and `MelvorDeck-mod-….zip` into the game's folder.
 4. In OpenDeck's plugin window, install `MelvorDeck-plugin-….zip` from file.
-5. Drag **Melvor Idle 2 Monitor > Unified Monitor** onto a key or dial. If it isn't in the list, restart OpenDeck.
+5. Drag **Melvor Idle 2 Monitor > Timers** onto a key or dial. If it isn't in the list, restart OpenDeck.
 
 **Updating:** steps 2 to 4 with the new files, without the loader's zip.
 
@@ -73,6 +73,8 @@ Timers over 12 hours away are left out of the normal list. That limit, the rows,
 **The key says**
 - **Offline:** no timers known. If the game is open, the mod didn't start: see `MelvorModLoader.log` in the game's folder.
 - **Learning:** too few actions seen for an estimate.
+- **Idle:** nothing is being done.
+- **Paused:** the game's tracker is paused, so there is nothing to estimate from. The activity itself goes on.
 - **Full:** the game has been closed too long and makes no more progress.
 
 **Getting a save back** from the save backups: close the game and copy the current saves somewhere safe. Then take the character's file from a zip in `~/.local/state/melvordeck/backups` and put it in `~/.local/share/Games By Malcs/Melvor Idle 2/steam/<account>/saves`.

@@ -57,8 +57,20 @@ internal static class GameApi
         {
             int before = log.Count;
             for (int i = 0; i < 2; i++) handler.Invoke(instance, [null, null]);
-            if (log.Count != before + 1) throw new Exception($"{handler.Name} logged {log.Count - before} lines instead of 1");
-            Console.WriteLine($"OK  {handler.Name} keeps its error: {log[^1]}");
+            // The event log has an error for each kind of entry. Those that are moved are among the added ones.
+            int lines = handler.Name switch { "OnEventLogEntryAdded" => 6, "OnEventLogEntryMoved" => 0, _ => 1 };
+            if (log.Count != before + lines) throw new Exception($"{handler.Name} logged {log.Count - before} lines instead of {lines}");
+            Console.WriteLine($"OK  {handler.Name} keeps its error{(lines > 0 ? ": " + log[^1] : "")}");
         }
+
+        // When one of the connections to the game fails, the others are still made.
+        instance = Activator.CreateInstance(mod);
+        log.Clear();
+        mod.GetField("_log", own)!.SetValue(instance, (Action<string>)log.Add);
+        for (int i = 0; i < 2; i++) mod.GetMethod("SyncHooks", own)!.Invoke(instance, [empty]);
+        if (log.Count != 7 || mod.GetField("_hookedGame", own)!.GetValue(instance) != empty) throw new Exception($"{log.Count} connections failed on their own instead of 7: {string.Join(" | ", log)}");
+        mod.GetMethod("SyncHooks", own)!.Invoke(instance, [null]);
+        if (log.Count != 7) throw new Exception("disconnecting failed: " + log[^1]);
+        Console.WriteLine("OK  each connection to the game fails on its own");
     }
 }
